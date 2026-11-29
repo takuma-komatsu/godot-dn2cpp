@@ -2554,11 +2554,13 @@ namespace GodotTools.Export
         /// <summary>
         /// What <c>_ExportEnd</c>'s Web import-closure check needs, captured before
         /// this exporter is disposed; null when this export staged no wasm side
-        /// module (every non-Web target).
+        /// module (every non-Web target). A non-null
+        /// <paramref name="initialMemoryMiB"/> is the preset's initial-memory
+        /// override for the exported main module.
         /// </summary>
-        public WebImportCheck? GetWebImportCheck() =>
+        public WebImportCheck? GetWebImportCheck(long? initialMemoryMiB) =>
             _stagedWebModules.Count > 0
-                ? new WebImportCheck(_toolchain.Dn2CppExe, _stagedWebModules.ToArray())
+                ? new WebImportCheck(_toolchain.Dn2CppExe, _stagedWebModules.ToArray(), initialMemoryMiB)
                 : null;
 
         /// <summary>
@@ -2570,6 +2572,8 @@ namespace GodotTools.Export
         /// unresolved symbol: the game ships, loads, and dies in the player's browser
         /// with 'TypeError: resolved is not a function' naming a wasm function index
         /// and nothing else. So the import set is asserted statically, here.
+        /// The preset's initial-memory override is applied to the same main module
+        /// first, through <c>dn2cpp --set-wasm-initial-memory</c>.
         /// </summary>
         internal sealed class WebImportCheck
         {
@@ -2577,11 +2581,13 @@ namespace GodotTools.Export
 
             private readonly string _dn2cppExe;
             private readonly string[] _sideModules;
+            private readonly long? _initialMemoryMiB;
 
-            internal WebImportCheck(string dn2cppExe, string[] sideModules)
+            internal WebImportCheck(string dn2cppExe, string[] sideModules, long? initialMemoryMiB)
             {
                 _dn2cppExe = dn2cppExe;
                 _sideModules = sideModules;
+                _initialMemoryMiB = initialMemoryMiB;
             }
 
             /// <summary>
@@ -2598,10 +2604,14 @@ namespace GodotTools.Export
                 if (!exportPath.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
                     return;
 
-                string baseDir = Path.GetDirectoryName(Path.GetFullPath(exportPath))!;
+                // The platform writes through Godot's file API, which accepts res:// paths.
+                string baseDir = Path.GetDirectoryName(Path.GetFullPath(ProjectSettings.GlobalizePath(exportPath)))!;
                 string basename = Path.GetFileNameWithoutExtension(exportPath);
                 string mainWasm = Path.Combine(baseDir, basename + ".wasm");
                 string mainJs = Path.Combine(baseDir, basename + ".js");
+
+                if (_initialMemoryMiB is { } initialMemoryMiB)
+                    SetInitialMemory(mainWasm, initialMemoryMiB, platform);
 
                 // The main module appears at template extraction, so its absence
                 // means the export died earlier — but that death has its own error
@@ -2648,7 +2658,13 @@ namespace GodotTools.Export
                     List<string> stdout, stderr;
                     try
                     {
-                        (exitCode, stdout, stderr) = RunChecker(sidePath, mainWasm, mainJs, peers);
+                        var arguments = new List<string> { "--check-wasm-imports", sidePath, mainWasm, mainJs };
+                        foreach (string peer in peers)
+                        {
+                            arguments.Add("--peer-module");
+                            arguments.Add(peer);
+                        }
+                        (exitCode, stdout, stderr) = RunDn2Cpp(arguments);
                     }
                     catch (Exception e) when (e is System.ComponentModel.Win32Exception
                                                   or InvalidOperationException or IOException)
@@ -2690,6 +2706,36 @@ namespace GodotTools.Export
                 }
             }
 
+            /// <summary>
+            /// The template's own memory would silently replace the size the preset
+            /// asks for, so every failure here is an Error.
+            /// </summary>
+            private void SetInitialMemory(string mainWasm, long mib, EditorExportPlatform platform)
+            {
+                string reason;
+                try
+                {
+                    (int exitCode, List<string> stdout, List<string> stderr) = RunDn2Cpp(new List<string>
+                    {
+                        "--set-wasm-initial-memory", mainWasm, mib.ToString(CultureInfo.InvariantCulture),
+                    });
+                    if (exitCode == 0)
+                    {
+                        GD.Print($"dn2cpp: {stdout.FirstOrDefault() ?? $"initial memory set to {mib} MiB"}");
+                        return;
+                    }
+                    reason = $"'{_dn2cppExe} --set-wasm-initial-memory' exited {exitCode}: " +
+                        (stderr.FirstOrDefault() ?? stdout.FirstOrDefault() ?? "no output");
+                }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception
+                                              or InvalidOperationException or IOException)
+                {
+                    reason = $"'{_dn2cppExe}' could not be run: {e.Message}";
+                }
+                platform.AddMessage(EditorExportPlatform.ExportMessageType.Error, MessageCategory,
+                    $"The export preset's initial memory of {mib} MiB could not be applied to '{mainWasm}': {reason}");
+            }
+
             private static void CouldNotRun(EditorExportPlatform platform, string what, string reason)
             {
                 platform.AddMessage(EditorExportPlatform.ExportMessageType.Warning, MessageCategory,
@@ -2698,8 +2744,7 @@ namespace GodotTools.Export
                     "unresolved symbol only surfaces in the player's browser.");
             }
 
-            private (int ExitCode, List<string> Stdout, List<string> Stderr) RunChecker(
-                string sidePath, string mainWasm, string mainJs, string[] peers)
+            private (int ExitCode, List<string> Stdout, List<string> Stderr) RunDn2Cpp(List<string> arguments)
             {
                 using var process = new Process
                 {
@@ -2712,13 +2757,8 @@ namespace GodotTools.Export
                     },
                 };
 
-                foreach (string arg in new[] { "--check-wasm-imports", sidePath, mainWasm, mainJs })
+                foreach (string arg in arguments)
                     process.StartInfo.ArgumentList.Add(arg);
-                foreach (string peer in peers)
-                {
-                    process.StartInfo.ArgumentList.Add("--peer-module");
-                    process.StartInfo.ArgumentList.Add(peer);
-                }
 
                 var stdout = new List<string>();
                 var stderr = new List<string>();
