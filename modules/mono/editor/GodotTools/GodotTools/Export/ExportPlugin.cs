@@ -213,6 +213,37 @@ namespace GodotTools.Export
                         { "default_value", false }
                     }
                 );
+                exportOptionList.Add
+                (
+                    new Godot.Collections.Dictionary()
+                    {
+                        {
+                            "option", new Godot.Collections.Dictionary()
+                            {
+                                { "name", "dotnet/dn2cpp/override_initial_memory" },
+                                { "type", (int)Variant.Type.Bool }
+                            }
+                        },
+                        { "default_value", false },
+                        { "update_visibility", true }
+                    }
+                );
+                exportOptionList.Add
+                (
+                    new Godot.Collections.Dictionary()
+                    {
+                        {
+                            "option", new Godot.Collections.Dictionary()
+                            {
+                                { "name", "dotnet/dn2cpp/initial_memory_mb" },
+                                { "type", (int)Variant.Type.Int },
+                                { "hint", (int)PropertyHint.Range },
+                                { "hint_string", "32,2048" }
+                            }
+                        },
+                        { "default_value", 64 }
+                    }
+                );
             }
             else
             {
@@ -240,6 +271,11 @@ namespace GodotTools.Export
                 return true;
             if ((ExportBackend)(int)GetOption("dotnet/export_backend") != ExportBackend.Dn2Cpp)
                 return false;
+            if (option == "dotnet/dn2cpp/initial_memory_mb")
+            {
+                Variant overrideInitialMemory = GetOption("dotnet/dn2cpp/override_initial_memory");
+                return overrideInitialMemory.VariantType != Variant.Type.Nil && overrideInitialMemory.AsBool();
+            }
             if (option is "dotnet/dn2cpp/declang_path" or "dotnet/dn2cpp/declang_seed")
             {
                 bool supportedHost = OS.IsMacOS || OS.IsWindows || Godot.OS.GetName() == "Linux";
@@ -360,6 +396,19 @@ namespace GodotTools.Export
                 ? Array.Empty<string>() : extraILDietOption.AsStringArray();
             bool keepWebSymbols = platform == OS.Platforms.Web
                 && (bool)GetOption("dotnet/dn2cpp/keep_symbols");
+            // Presets without the keys keep the template's initial memory.
+            long? webInitialMemoryMiB = null;
+            if (platform == OS.Platforms.Web && exportBackend == ExportBackend.Dn2Cpp)
+            {
+                Variant overrideInitialMemory = GetOption("dotnet/dn2cpp/override_initial_memory");
+                if (overrideInitialMemory.VariantType != Variant.Type.Nil && overrideInitialMemory.AsBool())
+                {
+                    Variant initialMemory = GetOption("dotnet/dn2cpp/initial_memory_mb");
+                    webInitialMemoryMiB = initialMemory.VariantType == Variant.Type.Nil ? 64 : (long)initialMemory;
+                    if (webInitialMemoryMiB < 1)
+                        throw new InvalidOperationException("dn2cpp: Initial Memory (MB) must be at least 1.");
+                }
+            }
             bool incrementalGcDefault = platform != OS.Platforms.Web
                 && (bool)GetOption("dotnet/dn2cpp/incremental_gc");
 
@@ -769,7 +818,7 @@ namespace GodotTools.Export
                 AddAppleEmbeddedPlatformEmbeddedFramework(xcFrameworkPath);
             }
 
-            _webImportCheck = dn2CppExporter?.GetWebImportCheck();
+            _webImportCheck = dn2CppExporter?.GetWebImportCheck(webInitialMemoryMiB);
         }
 
         private static void RecursePublishContents(string path, Func<string, bool> filterDir,
