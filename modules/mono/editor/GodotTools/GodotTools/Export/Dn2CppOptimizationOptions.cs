@@ -10,8 +10,10 @@ namespace GodotTools.Export
         private readonly bool _sharedGenerics;
         private readonly bool _compressMetadata;
         private readonly string _strippingLevel;
+        private readonly string _wasmOptimizationLevel;
 
-        public Dn2CppOptimizationOptions(Func<string, bool?> getOption, long strippingLevel = 0)
+        public Dn2CppOptimizationOptions(Func<string, bool?> getOption, long strippingLevel = 0,
+            long wasmOptimizationLevel = 2)
         {
             // Existing presets lack these keys and must inherit the export defaults.
             _trimReflection = getOption("trim_reflection") ?? true;
@@ -24,6 +26,13 @@ namespace GodotTools.Export
                 1 => "medium",
                 2 => "low",
                 _ => throw new InvalidOperationException("dn2cpp: Stripping Level must be High, Medium or Low."),
+            };
+            _wasmOptimizationLevel = wasmOptimizationLevel switch
+            {
+                1 => "1",
+                2 => "2",
+                3 => "3",
+                _ => throw new InvalidOperationException("dn2cpp: Wasm Optimization Level must be O1, O2 or O3."),
             };
         }
 
@@ -54,6 +63,11 @@ namespace GodotTools.Export
                     throw new InvalidOperationException(
                         "dn2cpp: --stripping-level in extra_transpile_args must match the export preset's Stripping Level.");
             }
+        }
+
+        public void AppendWasmConfigureArguments(List<string> arguments)
+        {
+            arguments.Add("-DDN2CPP_WASM_OPTIMIZATION_LEVEL=" + _wasmOptimizationLevel);
         }
     }
 }
