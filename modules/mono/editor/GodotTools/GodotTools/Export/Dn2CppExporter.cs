@@ -799,6 +799,8 @@ namespace GodotTools.Export
 
             if (targetsWeb)
             {
+                // The persistent CMake cache must receive the preset's value on every export.
+                optimizationOptions.AppendWasmConfigureArguments(configureArgs);
                 // emcmake runs cmake with Emscripten's own CMake toolchain file
                 // injected, which is what selects em++, the wasm target and the
                 // side-module link together — the same reason the Android arm above

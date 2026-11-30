@@ -199,6 +199,18 @@ namespace GodotTools.Export
 
             if (platform.GetOsName().Equals(OS.Platforms.Web, StringComparison.OrdinalIgnoreCase))
             {
+                exportOptionList.Add(new Godot.Collections.Dictionary
+                {
+                    { "option", new Godot.Collections.Dictionary
+                        {
+                            { "name", "dotnet/dn2cpp/wasm_optimization_level" },
+                            { "type", (int)Variant.Type.Int },
+                            { "hint", (int)PropertyHint.Enum },
+                            { "hint_string", "O1:1,O2:2,O3:3" },
+                        }
+                    },
+                    { "default_value", 2 },
+                });
                 exportOptionList.Add
                 (
                     new Godot.Collections.Dictionary()
@@ -383,11 +395,21 @@ namespace GodotTools.Export
             Variant strippingLevelOption = GetOption("dotnet/dn2cpp/stripping_level");
             // Variant integers are 64-bit; truncation could turn an invalid value into a valid choice.
             long strippingLevel = strippingLevelOption.VariantType == Variant.Type.Nil ? 0 : (long)strippingLevelOption;
+            long wasmOptimizationLevel = 2;
+            if (platform == OS.Platforms.Web)
+            {
+                Variant wasmOptimizationLevelOption = GetOption("dotnet/dn2cpp/wasm_optimization_level");
+                if (wasmOptimizationLevelOption.VariantType != Variant.Type.Nil
+                    && wasmOptimizationLevelOption.VariantType != Variant.Type.Int)
+                    throw new InvalidOperationException("dn2cpp: Wasm Optimization Level must be an integer selecting O1, O2 or O3.");
+                wasmOptimizationLevel = wasmOptimizationLevelOption.VariantType == Variant.Type.Nil
+                    ? 2 : (long)wasmOptimizationLevelOption;
+            }
             var optimizationOptions = new Dn2CppOptimizationOptions(name =>
             {
                 Variant option = GetOption("dotnet/dn2cpp/" + name);
                 return option.VariantType == Variant.Type.Nil ? null : option.AsBool();
-            }, strippingLevel);
+            }, strippingLevel, wasmOptimizationLevel);
             Variant extraTranspileOption = GetOption("dotnet/dn2cpp/extra_transpile_args");
             string[] extraTranspileArgs = extraTranspileOption.VariantType == Variant.Type.Nil
                 ? Array.Empty<string>() : extraTranspileOption.AsStringArray();
