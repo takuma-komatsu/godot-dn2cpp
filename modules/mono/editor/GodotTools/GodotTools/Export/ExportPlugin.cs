@@ -542,6 +542,9 @@ namespace GodotTools.Export
                     },
                 _ => null,
             };
+            // ILDiet rewrites each published assembly and requires an IL-only image.
+            if (exportBackend == ExportBackend.Dn2Cpp)
+                (publishProperties ??= new List<string>()).Add("PublishReadyToRun=false");
 
             var targets = new List<PublishConfig> { publishConfig };
 
