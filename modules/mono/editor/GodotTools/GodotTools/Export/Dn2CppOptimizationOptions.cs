@@ -5,7 +5,7 @@ namespace GodotTools.Export
 {
     internal sealed class Dn2CppOptimizationOptions
     {
-        private readonly bool _trimReflection;
+        private readonly string? _reflectionTrimmingArgument;
         private readonly bool _trimGodotClasses;
         private readonly bool _sharedGenerics;
         private readonly bool _compressMetadata;
@@ -13,10 +13,9 @@ namespace GodotTools.Export
         private readonly string _wasmOptimizationLevel;
 
         public Dn2CppOptimizationOptions(Func<string, bool?> getOption, long strippingLevel = 0,
-            long wasmOptimizationLevel = 2)
+            long wasmOptimizationLevel = 2, long reflectionTrimming = 0)
         {
             // Existing presets lack these keys and must inherit the export defaults.
-            _trimReflection = getOption("trim_reflection") ?? true;
             _trimGodotClasses = getOption("trim_godot_classes") ?? true;
             _sharedGenerics = getOption("shared_generics") ?? true;
             _compressMetadata = getOption("compress_metadata") ?? true;
@@ -26,6 +25,14 @@ namespace GodotTools.Export
                 1 => "medium",
                 2 => "low",
                 _ => throw new InvalidOperationException("dn2cpp: Stripping Level must be High, Medium or Low."),
+            };
+            _reflectionTrimmingArgument = reflectionTrimming switch
+            {
+                // High and Medium follow the CLI; Godot Low also trims reflection by default.
+                0 => _strippingLevel == "low" ? "--trim-reflection" : null,
+                1 => "--trim-reflection",
+                2 => "--no-trim-reflection",
+                _ => throw new InvalidOperationException("dn2cpp: Reflection Trimming must be Use Stripping Level, On or Off."),
             };
             _wasmOptimizationLevel = wasmOptimizationLevel switch
             {
@@ -40,8 +47,8 @@ namespace GodotTools.Export
         {
             arguments.Add("--stripping-level");
             arguments.Add(_strippingLevel);
-            if (_trimReflection)
-                arguments.Add("--trim-reflection");
+            if (_reflectionTrimmingArgument is not null)
+                arguments.Add(_reflectionTrimmingArgument);
             if (_trimGodotClasses)
                 arguments.Add("--trim-godot-classes");
             if (!_sharedGenerics)
