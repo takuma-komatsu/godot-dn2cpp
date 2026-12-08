@@ -158,10 +158,10 @@ namespace GodotTools.Export
             {
                 { "option", new Godot.Collections.Dictionary
                     {
-                        { "name", "dotnet/dn2cpp/reflection_trimming" },
+                        { "name", "dotnet/dn2cpp/reflection_trim_level" },
                         { "type", (int)Variant.Type.Int },
                         { "hint", (int)PropertyHint.Enum },
-                        { "hint_string", "Use Stripping Level,On,Off" },
+                        { "hint_string", "Use Stripping Level,None,Conservative,Aggressive" },
                     }
                 },
                 { "default_value", 0 },
@@ -408,11 +408,11 @@ namespace GodotTools.Export
             Variant strippingLevelOption = GetOption("dotnet/dn2cpp/stripping_level");
             // Variant integers are 64-bit; truncation could turn an invalid value into a valid choice.
             long strippingLevel = strippingLevelOption.VariantType == Variant.Type.Nil ? 0 : (long)strippingLevelOption;
-            Variant reflectionTrimmingOption = GetOption("dotnet/dn2cpp/reflection_trimming");
-            if (reflectionTrimmingOption.VariantType != Variant.Type.Nil
-                && reflectionTrimmingOption.VariantType != Variant.Type.Int)
-                throw new InvalidOperationException("dn2cpp: Reflection Trimming must be an integer selecting Use Stripping Level, On or Off.");
-            long reflectionTrimming = reflectionTrimmingOption.VariantType == Variant.Type.Nil ? 0 : (long)reflectionTrimmingOption;
+            Variant reflectionTrimLevelOption = GetOption("dotnet/dn2cpp/reflection_trim_level");
+            if (reflectionTrimLevelOption.VariantType != Variant.Type.Nil
+                && reflectionTrimLevelOption.VariantType != Variant.Type.Int)
+                throw new InvalidOperationException("dn2cpp: Reflection Trim Level must be an integer selecting Use Stripping Level, None, Conservative or Aggressive.");
+            long reflectionTrimLevel = reflectionTrimLevelOption.VariantType == Variant.Type.Nil ? 0 : (long)reflectionTrimLevelOption;
             long wasmOptimizationLevel = 2;
             if (platform == OS.Platforms.Web)
             {
@@ -427,7 +427,7 @@ namespace GodotTools.Export
             {
                 Variant option = GetOption("dotnet/dn2cpp/" + name);
                 return option.VariantType == Variant.Type.Nil ? null : option.AsBool();
-            }, strippingLevel, wasmOptimizationLevel, reflectionTrimming);
+            }, strippingLevel, wasmOptimizationLevel, reflectionTrimLevel);
             Variant extraTranspileOption = GetOption("dotnet/dn2cpp/extra_transpile_args");
             string[] extraTranspileArgs = extraTranspileOption.VariantType == Variant.Type.Nil
                 ? Array.Empty<string>() : extraTranspileOption.AsStringArray();
