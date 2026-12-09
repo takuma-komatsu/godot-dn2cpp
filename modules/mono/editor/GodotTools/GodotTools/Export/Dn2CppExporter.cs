@@ -65,6 +65,8 @@ namespace GodotTools.Export
         private const string AndroidPlatform = "android-24";
         private const string AndroidAbi = "arm64-v8a";
         private const string AndroidStl = "c++_static";
+        // Matches the template pin in platform/android/java/app/config.gradle.
+        private const string AndroidNdkVersion = "29.0.14206865";
 
         /// <summary>
         /// Project setting (PackedStringArray) appended to the transpiler
@@ -512,7 +514,7 @@ namespace GodotTools.Export
             // a refusal now, not a cmake error twenty minutes in. The Emscripten SDK
             // is asked of the bundle first, so the toolchain has to be resolved
             // before it.
-            string? androidNdkRoot = godotPlatform == OS.Platforms.Android ? ResolveAndroidNdk() : null;
+            string? androidNdkRoot = godotPlatform == OS.Platforms.Android ? ResolveAndroidNdk(GetAndroidSdkPath()) : null;
             EmscriptenSdk? emscripten = godotPlatform == OS.Platforms.Web ? ResolveEmscripten(toolchain) : null;
 
             // Verified after resolution rather than listed among the missing tools
@@ -764,10 +766,7 @@ namespace GodotTools.Export
             }
             else if (targetsAndroid)
             {
-                string toolchainFile = _declangPath is null
-                    ? Path.Combine(_androidNdkRoot!, "build", "cmake", "android.toolchain.cmake")
-                    : Path.Combine(_toolchain.RuntimeDir, "cmake", "android-declang.toolchain.cmake");
-                configureArgs.Add("-DCMAKE_TOOLCHAIN_FILE=" + CMakePath(toolchainFile));
+                configureArgs.Add("-DCMAKE_TOOLCHAIN_FILE=" + CMakePath(AndroidToolchainFile(_androidNdkRoot!)));
                 configureArgs.Add("-DANDROID_NDK=" + CMakePath(_androidNdkRoot!));
                 configureArgs.Add($"-DANDROID_STL={AndroidStl}");
                 configureArgs.Add($"-DANDROID_ABI={AndroidAbi}");
@@ -1229,57 +1228,80 @@ namespace GodotTools.Export
         }
 
         /// <summary>
-        /// The NDK the Android cross-build compiles through: whatever the
-        /// environment names (ANDROID_NDK_ROOT / ANDROID_NDK_HOME — what a
-        /// terminal-launched editor and every CI script already set), else the
-        /// newest NDK installed under the Android SDK the export itself uses.
-        /// The check is the toolchain file cmake is actually handed, not the
-        /// directory: an SDK with an `ndk/` holding a half-removed version would
-        /// otherwise resolve to a path that fails at configure time.
+        /// Selects the same side-by-side NDK revision as the Godot templates.
+        /// An explicit path takes precedence, but must contain that exact revision too.
         /// </summary>
-        private static string ResolveAndroidNdk()
+        private static string ResolveAndroidNdk(string sdkPath)
         {
-            var probed = new List<string>();
-
             foreach (string name in new[] { "ANDROID_NDK_ROOT", "ANDROID_NDK_HOME" })
             {
                 string? fromEnv = System.Environment.GetEnvironmentVariable(name);
-                if (string.IsNullOrEmpty(fromEnv))
-                    continue;
-                if (HasNdkToolchainFile(fromEnv))
-                    return fromEnv;
-                probed.Add($"{name}={fromEnv}");
+                if (!string.IsNullOrEmpty(fromEnv))
+                    return VerifyAndroidNdk(fromEnv, name);
             }
 
-            string sdkPath = GetAndroidSdkPath();
-            if (sdkPath.Length > 0)
-            {
-                string ndkParent = Path.Combine(sdkPath, "ndk");
-                if (Directory.Exists(ndkParent))
-                {
-                    // Newest first: the directory names are NDK versions, and
-                    // ordinal-descending puts the highest one at the front (they
-                    // are zero-padded and equal-width, so no version parse is owed).
-                    foreach (string candidate in Directory.GetDirectories(ndkParent)
-                                 .OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal))
-                    {
-                        if (HasNdkToolchainFile(candidate))
-                            return candidate;
-                    }
-                }
-                probed.Add($"the editor's Android SDK ({ndkParent})");
-            }
+            if (sdkPath.Length == 0)
+                throw AndroidNdkError("The editor has no Android SDK path.");
 
-            throw new NotSupportedException(
-                "The dn2cpp export backend cross-compiles for Android through the NDK's own CMake toolchain " +
-                "file, and no NDK was found" +
-                (probed.Count > 0 ? $" (looked at: {string.Join("; ", probed)})" : "") + ".\n" +
-                "Install one from the Android SDK manager, then either set ANDROID_NDK_ROOT or point " +
-                "'export/android/android_sdk_path' (Editor Settings) at the SDK that holds it.");
+            return VerifyAndroidNdk(Path.Combine(sdkPath, "ndk", AndroidNdkVersion), "editor Android SDK");
         }
 
-        private static bool HasNdkToolchainFile(string ndkRoot) =>
-            File.Exists(Path.Combine(ndkRoot, "build", "cmake", "android.toolchain.cmake"));
+        private string AndroidToolchainFile(string ndkRoot) => _declangPath is null
+            ? Path.Combine(ndkRoot, "build", "cmake", "android.toolchain.cmake")
+            : Path.Combine(_toolchain.RuntimeDir, "cmake", "android-declang.toolchain.cmake");
+
+        private static string VerifyAndroidNdk(string ndkRoot, string origin)
+        {
+            try
+            {
+                ndkRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ndkRoot));
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                throw AndroidNdkError($"Invalid NDK path '{ndkRoot}' ({origin}): {e.Message}");
+            }
+
+            string location = $"'{ndkRoot}' ({origin})";
+            if (!File.Exists(Path.Combine(ndkRoot, "build", "cmake", "android.toolchain.cmake")))
+                throw AndroidNdkError($"The NDK at {location} is missing build/cmake/android.toolchain.cmake.");
+
+            string? revision;
+            try
+            {
+                revision = ReadAndroidNdkRevision(Path.Combine(ndkRoot, "source.properties"));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
+            {
+                throw AndroidNdkError($"Cannot read source.properties for the NDK at {location}: {e.Message}");
+            }
+
+            if (revision != AndroidNdkVersion)
+                throw AndroidNdkError($"The NDK at {location} reports Pkg.Revision '{revision ?? "unknown"}'.");
+
+            return ndkRoot;
+        }
+
+        private static string? ReadAndroidNdkRevision(string propertiesFile)
+        {
+            string? revision = null;
+            foreach (string line in File.ReadLines(propertiesFile))
+            {
+                int separator = line.IndexOf('=');
+                if (separator < 0 || line[..separator].Trim() != "Pkg.Revision")
+                    continue;
+                if (revision is not null)
+                    throw new FormatException("Pkg.Revision appears more than once.");
+                revision = line[(separator + 1)..].Trim();
+            }
+
+            return revision;
+        }
+
+        private static NotSupportedException AndroidNdkError(string reason) =>
+            new($"The dn2cpp Android export requires Android NDK {AndroidNdkVersion}, matching the Godot export templates. " +
+                reason + "\n" +
+                $"Install 'ndk;{AndroidNdkVersion}' in the SDK configured by 'export/android/android_sdk_path' (Editor Settings). " +
+                "If ANDROID_NDK_ROOT or ANDROID_NDK_HOME is set, unset it or point it to that exact revision.");
 
         /// <summary>
         /// The Emscripten SDK a Web export cross-compiles through: the
@@ -2273,6 +2295,12 @@ namespace GodotTools.Export
                 ("CMAKE_MAKE_PROGRAM", _ninjaExe, "build program"),
             };
 
+            if (_androidNdkRoot is { } ndkRoot)
+            {
+                pinned.Add(("ANDROID_NDK", ndkRoot, "Android NDK"));
+                pinned.Add(("CMAKE_TOOLCHAIN_FILE", AndroidToolchainFile(ndkRoot), "Android CMake toolchain file"));
+            }
+
             // Compare compilers only when the exporter selected one explicitly.
             // Otherwise CMake's default may differ from the preflight's choice,
             // and comparing them would discard a valid build on every export.
@@ -2407,6 +2435,10 @@ namespace GodotTools.Export
                 return null;
 
             string identity = cIdentity + "\n" + cxxIdentity;
+            // A reconfigure can update cache paths without replacing the initial
+            // Android toolchain. Invalidate stamps from before the NDK was pinned.
+            if (_androidNdkRoot is not null)
+                identity += "\nAndroid NDK Pkg.Revision=" + AndroidNdkVersion;
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         }
 

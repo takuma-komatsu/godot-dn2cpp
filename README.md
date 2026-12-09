@@ -36,6 +36,11 @@ field for inputs and preservation rules. See the
 [export settings design](https://github.com/takuma-komatsu/dn2cpp/blob/main/docs/EDITOR-EXPORT-DESIGN.md#3-export-ux-in-the-fork)
 for the option contract and toolchain requirements.
 
+Android dn2cpp exports use the same Android NDK as the stock 4.7.2 templates:
+`29.0.14206865`. Install that side-by-side version in the Android SDK selected in
+Editor Settings. An explicit `ANDROID_NDK_ROOT` or `ANDROID_NDK_HOME` must
+point to the same revision; other installed NDKs are not selected automatically.
+
 This fork is not intended as a pull request to upstream Godot. Everything below
 is the stock Godot README, unchanged.
 
