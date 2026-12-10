@@ -87,6 +87,11 @@
 			Override for the default size of the [WorkerThreadPool]. This setting is used when [member ProjectSettings.threading/worker_pool/max_threads] size is set to [code]-1[/code] (which it is by default). This size must be smaller than [member threads/emscripten_pool_size] otherwise deadlocks may occur.
 			When using threads, this size needs to be large enough to accommodate features that rely on having a dedicated thread like [member ProjectSettings.physics/2d/run_on_separate_thread] or [member ProjectSettings.rendering/driver/threads/thread_model]. In general, it is best to ensure that this is at least [code]4[/code] and is at least [code]2[/code] or [code]3[/code] less than [member threads/emscripten_pool_size].
 		</member>
+		<member name="variant/compression_format" type="int" setter="" getter="">
+			Selects HTTP compression for the project pack, engine WebAssembly files and exported WebAssembly side modules. [b]Disabled[/b] (default) exports the originals and preserves compressed files supplied by a custom template. [b]Gzip[/b] or [b]Brotli[/b] also writes a [code].gz[/code] or [code].br[/code] file alongside each original, increasing the space required on disk. Brotli export requires an editor built with the bundled Brotli encoder.
+			Use a separate folder for each compressed project and page. Keep [code].godot-web-compression[/code] there for re-exports and updates to the matching PCK. The exporter reports a conflict if another export is running or an existing sidecar belongs to another writer. Template-supplied representations must match their final originals.
+			The page requests the original URLs. Configure the static server to select the matching file using [code]Accept-Encoding[/code], send [code]Content-Encoding: gzip[/code] or [code]Content-Encoding: br[/code], and include [code]Vary: Accept-Encoding[/code]. Serve WebAssembly as [code]application/wasm[/code], including side modules with other extensions. Servers without precompressed file support serve the originals.
+		</member>
 		<member name="variant/extensions_support" type="bool" setter="" getter="">
 			If [code]true[/code] enables [GDExtension] support for this web build.
 		</member>

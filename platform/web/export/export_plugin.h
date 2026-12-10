@@ -48,6 +48,12 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 		REMOTE_DEBUG_STATE_SERVING,
 	};
 
+	enum CompressionFormat {
+		COMPRESSION_DISABLED,
+		COMPRESSION_GZIP,
+		COMPRESSION_BROTLI,
+	};
+
 	Ref<ImageTexture> logo;
 	Ref<ImageTexture> run_icon;
 	Ref<ImageTexture> stop_icon;
@@ -100,12 +106,70 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 		return splash;
 	}
 
-	Error _extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa);
+	struct ExportOutput {
+		EditorExportPlatformWeb &platform;
+		int first_message;
+		Ref<DirAccess> directory;
+		String path;
+		String root;
+		String work_dir;
+		bool case_sensitive = true;
+		bool has_record = false;
+		PackedStringArray original_pcks;
+		String staged_pck;
+		Dictionary generated;
+		Dictionary supplied;
+		HashMap<String, String> recorded_names; // Preserve the spelling of owned directory entries.
+		HashMap<String, String> assets; // Filesystem key to original relative filename.
+		struct StagedFile {
+			String name;
+			String temp;
+		};
+		HashMap<String, StagedFile> staged;
+		Vector<String> temporary_files;
+
+		enum class SidecarAction {
+			CHECK,
+			REMOVE,
+			REMOVE_OBSOLETE,
+		};
+
+		explicit ExportOutput(EditorExportPlatformWeb &p_platform) :
+				platform(p_platform), first_message(p_platform.get_message_count()) {}
+		~ExportOutput();
+		Error begin(const String &p_path, CompressionFormat p_format, bool p_pack_only);
+		Error close();
+		String key(const String &p_name) const { return case_sensitive ? p_name : p_name.to_lower(); }
+		String get_owner(const String &p_filename, bool p_pack_only) const;
+		Error read_pack_name();
+		bool can_save_separate_pack(const String &p_name) const;
+		Error install_separate_pck();
+		String get_pack_hash_path() const;
+		Error check_path(const String &p_name) const;
+		void record_original_pck(const String &p_name);
+		Error prepare_originals(const Vector<String> &p_names, bool p_check_only = false);
+		Error process_sidecars(const HashSet<String> &p_names, SidecarAction p_action);
+		String new_temp();
+		String stage(const String &p_name);
+		String source_path(const String &p_name) const;
+		Error install_raw_modules();
+		Error write_record(bool p_pack_only);
+		Error publish(CompressionFormat p_format, bool p_pack_only = false);
+		Error fail(const String &p_message, Error p_error) const;
+	};
+
+	struct TemplateArchive;
+	Error _process_template(const TemplateArchive &p_template, bool pwa, ExportOutput &r_output, Vector<String> *r_names = nullptr);
 	void _replace_strings(const HashMap<String, String> &p_replaces, Vector<uint8_t> &r_template);
 	void _fix_html(Vector<uint8_t> &p_html, const Ref<EditorExportPreset> &p_preset, const String &p_name, bool p_debug, BitField<EditorExportPlatform::DebugFlags> p_flags, const Vector<SharedObject> p_shared_objects, const Dictionary &p_file_sizes);
 	Error _add_manifest_icon(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_icon, int p_size, Array &r_arr);
 	Error _build_pwa(const Ref<EditorExportPreset> &p_preset, const String p_path, const Vector<SharedObject> &p_shared_objects);
 	Error _write_or_error(const uint8_t *p_content, int p_len, String p_path);
+
+	Error _export_web_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, bool p_notify, HashSet<String> *r_wasm_files = nullptr);
+	Error _export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, ExportOutput &r_output);
+	Error _get_compression_format(const Ref<EditorExportPreset> &p_preset, CompressionFormat &r_format);
+	Error _export_web_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, const Vector<String> *p_patches);
 
 	Error _export_project(const Ref<EditorExportPreset> &p_preset, int p_debug_flags);
 	Error _launch_browser(const String &p_bind_host, uint16_t p_bind_port, bool p_use_tls);
@@ -126,6 +190,8 @@ public:
 	virtual bool has_valid_project_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error) const override;
 	virtual List<String> get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const override;
 	virtual Error export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0, bool p_notify = true) override;
+	virtual Error export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags = 0) override;
+	virtual Error export_pack_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<DebugFlags> p_flags = 0) override;
 
 	virtual bool poll_export() override;
 	virtual int get_options_count() const override;

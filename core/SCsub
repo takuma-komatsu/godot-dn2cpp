@@ -60,6 +60,10 @@ if env["brotli"] and env["builtin_brotli"]:
         env_thirdparty.Append(CPPDEFINES=["BROTLI_BUILD_PORTABLE"])
 
     env_thirdparty.add_source_files(thirdparty_obj, thirdparty_brotli_sources)
+    if env.editor_build and "web" in env.platform_exporters:
+        env_brotli_enc = env_thirdparty.Clone()
+        env_brotli_enc.Append(CPPDEFINES=["BROTLI_ENCODER_CLEANUP_ON_OOM"])
+        env_brotli_enc.add_source_files(thirdparty_obj, thirdparty_brotli_dir + "enc/*.c")
 
 # Clipper2 Thirdparty source files used for polygon and polyline boolean operations.
 if env["builtin_clipper2"]:

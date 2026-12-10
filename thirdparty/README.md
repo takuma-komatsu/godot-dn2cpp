@@ -103,6 +103,7 @@ Files extracted from upstream source:
 
 - `common/`, `dec/` and `include/` folders from `c/`,
   minus the `dictionary.bin*` files
+- `c/enc/*.c` and `c/enc/*.h` for Web export compression in the editor
 - `LICENSE`
 
 

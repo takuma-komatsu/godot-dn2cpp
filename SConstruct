@@ -192,7 +192,7 @@ opts.Add(
     EnumVariable("precision", "Set the floating-point precision level", "single", ["single", "double"], ignorecase=2)
 )
 opts.Add(BoolVariable("minizip", "Enable ZIP archive support using minizip", True))
-opts.Add(BoolVariable("brotli", "Enable Brotli for decompression and WOFF2 fonts support", True))
+opts.Add(BoolVariable("brotli", "Enable Brotli decompression, WOFF2 fonts and Web export compression", True))
 opts.Add(BoolVariable("xaudio2", "Enable the XAudio2 audio driver on supported platforms", False))
 opts.Add(BoolVariable("vulkan", "Enable the Vulkan rendering driver", True))
 opts.Add(BoolVariable("opengl3", "Enable the OpenGL/GLES3 rendering driver", True))

@@ -35,11 +35,12 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
+#include "core/io/file_access_pack.h"
+#include "core/io/marshalls.h"
 #include "core/io/zip_io.h"
 #include "core/os/os.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
-#include "editor/file_system/editor_paths.h"
 #include "editor/import/resource_importer_texture_settings.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
@@ -48,69 +49,156 @@
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
 #include "modules/svg/image_loader_svg.h"
 
-Error EditorExportPlatformWeb::_extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa) {
-	Ref<FileAccess> io_fa;
-	zlib_filefunc_def io = zipio_create_io(&io_fa);
-	unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
-
-	if (!pkg) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Could not open template for export: \"%s\"."), p_template));
-		return ERR_FILE_NOT_FOUND;
-	}
-
-	if (unzGoToFirstFile(pkg) != UNZ_OK) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Invalid export template: \"%s\"."), p_template));
-		unzClose(pkg);
+static Error read_web_template_member(unzFile p_zip, const String &p_dest, uint64_t p_size, LocalVector<uint8_t> &r_buffer, bool &r_wasm, bool &r_pck) {
+	if (unzOpenCurrentFile(p_zip) != UNZ_OK) {
 		return ERR_FILE_CORRUPT;
 	}
-
-	do {
-		//get filename
-		unz_file_info info;
-		char fname[16384];
-		unzGetCurrentFileInfo(pkg, &info, fname, 16384, nullptr, 0, nullptr, 0);
-
-		String file = String::utf8(fname);
-
-		// Skip folders.
-		if (file.ends_with("/")) {
-			continue;
+	const int header_size = MIN(p_size, uint64_t(4));
+	int count = unzReadCurrentFile(p_zip, r_buffer.ptr(), p_dest.is_empty() ? header_size : r_buffer.size());
+	r_wasm = count >= 4 && memcmp(r_buffer.ptr(), "\0asm", 4) == 0;
+	r_pck = count >= 4 && decode_uint32(r_buffer.ptr()) == PACK_HEADER_MAGIC;
+	if (p_dest.is_empty()) {
+		return unzCloseCurrentFile(p_zip) == UNZ_OK && count == header_size ? OK : ERR_FILE_CORRUPT;
+	}
+	Ref<FileAccess> file = FileAccess::open(p_dest, FileAccess::WRITE);
+	Error err = file.is_valid() ? OK : ERR_FILE_CANT_WRITE;
+	while (err == OK && count > 0) {
+		if (!file->store_buffer(r_buffer.ptr(), count)) {
+			err = ERR_FILE_CANT_WRITE;
+			break;
 		}
+		count = unzReadCurrentFile(p_zip, r_buffer.ptr(), r_buffer.size());
+	}
+	if (unzCloseCurrentFile(p_zip) != UNZ_OK || count < 0) {
+		return ERR_FILE_CORRUPT;
+	}
+	file.unref();
+	if (err == OK && FileAccess::get_size(p_dest) != (int64_t)p_size) {
+		return ERR_FILE_CANT_WRITE;
+	}
+	return err;
+}
 
-		// Skip service worker and offline page if not exporting pwa.
-		if (!pwa && (file == "godot.service.worker.js" || file == "godot.offline.html")) {
-			continue;
+struct EditorExportPlatformWeb::TemplateArchive {
+	Ref<FileAccess> file;
+	unzFile zip;
+
+	explicit TemplateArchive(const String &p_path) {
+		zlib_filefunc_def io = zipio_create_io(&file);
+		zip = unzOpen2(p_path.utf8().get_data(), &io);
+	}
+	TemplateArchive(const TemplateArchive &) = delete;
+	TemplateArchive &operator=(const TemplateArchive &) = delete;
+
+	~TemplateArchive() {
+		if (zip) {
+			unzClose(zip);
 		}
-		Vector<uint8_t> data;
-		data.resize(info.uncompressed_size);
+	}
+};
 
-		//read
-		unzOpenCurrentFile(pkg);
-		unzReadCurrentFile(pkg, data.ptrw(), data.size());
-		unzCloseCurrentFile(pkg);
-
-		//write
-		String dst = p_dir.path_join(file.replace("godot", p_name));
-		Ref<FileAccess> f = FileAccess::open(dst, FileAccess::WRITE);
-		if (f.is_null()) {
-			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Could not write file: \"%s\"."), dst));
-			unzClose(pkg);
-			return ERR_FILE_CANT_WRITE;
+Error EditorExportPlatformWeb::_process_template(const TemplateArchive &p_template, bool pwa, ExportOutput &r_output, Vector<String> *r_names) {
+	const unzFile pkg = p_template.zip;
+	const String basename = r_output.path.get_file().get_basename();
+	const String pack_key = r_output.key(basename + ".pck");
+	HashSet<String> members;
+	Vector<String> wasm_with_suffix;
+	HashSet<String> sidecars_to_check;
+	LocalVector<uint8_t> buffer;
+	buffer.resize(65536); // Also fits the longest ZIP filename.
+	auto extract = [&](const String &p_name, uint64_t p_size) -> Error {
+		const String key = r_output.key(p_name);
+		if (members.has(key)) {
+			return r_output.fail(vformat(TTR("Duplicate file in Web export template: \"%s\"."), p_name), ERR_FILE_CORRUPT);
 		}
-		f->store_buffer(data.ptr(), data.size());
+		members.insert(key);
+		const bool suffix = p_name.has_extension("gz") || p_name.has_extension("br");
+		String dest;
+		if (r_names) {
+			r_names->push_back(p_name);
+			if (!suffix) {
+				return OK;
+			}
+			sidecars_to_check.insert(p_name);
+		} else {
+			Error err = r_output.prepare_originals({ p_name });
+			if (err != OK) {
+				return err;
+			}
+			dest = suffix ? r_output.stage(p_name) : r_output.root.path_join(p_name);
+		}
+		bool wasm = false;
+		bool pck = false;
+		Error err = read_web_template_member(pkg, dest, p_size, buffer, wasm, pck);
+		if (err != OK) {
+			return r_output.fail(vformat(TTR("Could not extract template file \"%s\": %s."), p_name, error_names[err]), err);
+		}
+		if (suffix && wasm) {
+			wasm_with_suffix.push_back(p_name);
+		} else if (!r_names) {
+			if (wasm) {
+				r_output.assets[key] = p_name;
+			} else if (key != pack_key) {
+				r_output.assets.erase(key);
+			}
+		}
+		if (!r_names && pck) {
+			r_output.record_original_pck(p_name);
+		}
+		return OK;
+	};
 
-	} while (unzGoToNextFile(pkg) == UNZ_OK);
-	unzClose(pkg);
-	return OK;
+	Error err = OK;
+	int next = unzGoToFirstFile(pkg);
+	while (next == UNZ_OK) {
+		unz_file_info64 info = {};
+		if (unzGetCurrentFileInfo64(pkg, &info, (char *)buffer.ptr(), buffer.size(), nullptr, 0, nullptr, 0) != UNZ_OK || info.size_filename >= buffer.size()) {
+			break;
+		}
+		const String file = String::utf8((const char *)buffer.ptr(), info.size_filename).replace_char('\\', '/');
+		if (!file.ends_with("/") && (pwa || (file != "godot.service.worker.js" && file != "godot.offline.html"))) {
+			err = extract(file.replace("godot", basename).simplify_path(), info.uncompressed_size);
+			if (err != OK) {
+				break;
+			}
+		}
+		next = unzGoToNextFile(pkg);
+	}
+	if (err == OK && next != UNZ_END_OF_LIST_OF_FILE) {
+		err = ERR_FILE_CORRUPT;
+	}
+	if (err == ERR_FILE_CORRUPT) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Invalid export template: \"%s\"."), p_template.file->get_path()));
+	}
+	if (err != OK) {
+		return err;
+	}
+	for (const String &name : wasm_with_suffix) {
+		const String base_key = r_output.key(name.get_basename());
+		if (!members.has(base_key) && !r_output.assets.has(base_key)) {
+			// A standalone Wasm module is published as an original even with a .gz or .br suffix.
+			if (r_names) {
+				sidecars_to_check.erase(name);
+			} else {
+				r_output.assets[r_output.key(name)] = name;
+			}
+		}
+	}
+	if (r_names) {
+		err = r_output.prepare_originals(*r_names, true);
+		if (err == OK) {
+			err = r_output.process_sidecars(sidecars_to_check, ExportOutput::SidecarAction::CHECK);
+		}
+	}
+	return err;
 }
 
 Error EditorExportPlatformWeb::_write_or_error(const uint8_t *p_content, int p_size, String p_path) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
-	if (f.is_null()) {
+	if (f.is_null() || !f->store_buffer(p_content, p_size)) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), p_path));
 		return ERR_FILE_CANT_WRITE;
 	}
-	f->store_buffer(p_content, p_size);
 	return OK;
 }
 
@@ -373,6 +461,11 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/extensions_support"), false)); // GDExtension support.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/thread_support"), false, true)); // Thread support (i.e. run with or without COEP/COOP headers).
+	String compression_formats = "Disabled,Gzip";
+#ifdef WEB_BROTLI_ENABLED
+	compression_formats += ",Brotli";
+#endif
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "variant/compression_format", PROPERTY_HINT_ENUM, compression_formats), COMPRESSION_DISABLED));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_desktop"), true)); // S3TC
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_mobile"), false)); // ETC or ETC2, depending on renderer
 
@@ -497,41 +590,180 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
 }
 
 Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
-	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
+	return _export_web_project(p_preset, p_debug, p_path, p_flags, p_notify);
+}
 
-	const String custom_debug = p_preset->get("custom_template/debug");
-	const String custom_release = p_preset->get("custom_template/release");
+Error EditorExportPlatformWeb::_get_compression_format(const Ref<EditorExportPreset> &p_preset, CompressionFormat &r_format) {
+	const Variant setting = p_preset->get("variant/compression_format");
+	if (setting.get_type() != Variant::INT || (int64_t)setting < COMPRESSION_DISABLED || (int64_t)setting > COMPRESSION_BROTLI) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Invalid Web export compression format: %s."), setting));
+		return ERR_INVALID_PARAMETER;
+	}
+	r_format = (CompressionFormat)(int)setting;
+#ifndef WEB_BROTLI_ENABLED
+	if (r_format == COMPRESSION_BROTLI) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), TTR("Brotli Web export requires an editor built with the bundled Brotli encoder."));
+		return ERR_UNAVAILABLE;
+	}
+#endif
+	return OK;
+}
+
+Error EditorExportPlatformWeb::export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags) {
+	return _export_web_pack(p_preset, p_debug, p_path, p_flags, nullptr);
+}
+
+Error EditorExportPlatformWeb::export_pack_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<DebugFlags> p_flags) {
+	return _export_web_pack(p_preset, p_debug, p_path, p_flags, &p_patches);
+}
+
+Error EditorExportPlatformWeb::_export_web_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, const Vector<String> *p_patches) {
+	CompressionFormat format;
+	Error err = _get_compression_format(p_preset, format);
+	if (err != OK) {
+		return err;
+	}
+	ExportOutput output(*this);
+	err = output.begin(p_path, format, true);
+	if (err == ERR_SKIP) {
+		return p_patches ? EditorExportPlatform::export_pack_patch(p_preset, p_debug, p_path, *p_patches, p_flags) : EditorExportPlatform::export_pack(p_preset, p_debug, p_path, p_flags);
+	}
+	if (err != OK) {
+		return err;
+	}
+	const String name = output.path.get_file();
+	const String &pack_path = output.staged_pck.is_empty() ? output.path : output.staged_pck;
+	if (!p_patches) {
+		err = output.prepare_originals({ name });
+		if (err != OK) {
+			return err;
+		}
+	}
+	{
+		ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags);
+		if (p_patches) {
+			err = _load_patches(p_preset, p_patches->is_empty() ? p_preset->get_patches() : *p_patches);
+			if (err != OK) {
+				return err;
+			}
+			// Keep the previous patch encoding until all its inputs have loaded.
+			err = output.prepare_originals({ name });
+			if (err == OK) {
+				err = save_pack_patch(p_preset, p_debug, pack_path);
+			}
+			_unload_patches();
+		} else {
+			err = save_pack(p_preset, p_debug, pack_path);
+		}
+		if (err == OK && !output.staged_pck.is_empty()) {
+			err = output.install_separate_pck();
+		}
+	}
+	if (err == OK && (format != COMPRESSION_DISABLED || !output.staged_pck.is_empty()) && output.assets.is_empty()) {
+		// A filesystem may normalize the name when creating a new pack.
+		err = output.read_pack_name();
+	}
+	return err == OK ? output.publish(format, true) : err;
+}
+
+static Vector<String> get_generated_web_files(const String &p_filename, bool p_export_icon, bool p_pwa) {
+	const String base = p_filename.get_basename();
+	Vector<String> names = { p_filename, base + ".png", base + ".pck", base + ".wasm" };
+	if (p_export_icon) {
+		names.push_back(base + ".icon.png");
+		names.push_back(base + ".apple-touch-icon.png");
+	}
+	if (p_pwa) {
+		for (const char *suffix : { ".service.worker.js", ".offline.html", ".manifest.json", ".144x144.png", ".180x180.png", ".512x512.png" }) {
+			names.push_back(base + suffix);
+		}
+	}
+	return names;
+}
+
+Error EditorExportPlatformWeb::_export_web_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, bool p_notify, HashSet<String> *r_wasm_files) {
+	CompressionFormat format;
+	Error err = _get_compression_format(p_preset, format);
+	if (err != OK) {
+		return err;
+	}
+	// Check the selected archive before retiring any previous encodings.
+	String template_path = String(p_preset->get(p_debug ? "custom_template/debug" : "custom_template/release")).strip_edges();
+	if (template_path.is_empty()) {
+		const String name = _get_template_name(p_preset->get("variant/extensions_support"), p_preset->get("variant/thread_support"), p_debug);
+		template_path = find_export_template(name);
+		if (template_path.is_empty()) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Template file not found: \"%s\"."), name));
+			return ERR_FILE_NOT_FOUND;
+		}
+	}
+	TemplateArchive archive(template_path);
+	if (!archive.zip) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(FileAccess::exists(template_path) ? TTR("Could not open template for export: \"%s\".") : TTR("Template file not found: \"%s\"."), template_path));
+		return ERR_FILE_NOT_FOUND;
+	}
+
+	ExportOutput output(*this);
+	err = output.begin(p_path, format, false);
+	if (err != OK) {
+		return err;
+	}
+	const String base_name = output.path.get_file().get_basename();
+	const bool pwa = p_preset->get("progressive_web_app/enabled");
+	Vector<String> known_names = get_generated_web_files(output.path.get_file(), p_preset->get("html/export_icon"), pwa);
+	err = _process_template(archive, pwa, output, &known_names);
+	if (err != OK) {
+		return err;
+	}
+	// Retire obsolete generated streams before a hook can change any originals.
+	for (const Variant &name : output.generated.keys()) {
+		err = output.process_sidecars({ name }, ExportOutput::SidecarAction::REMOVE_OBSOLETE);
+		if (err != OK) {
+			return err;
+		}
+	}
+	// An export-end hook can modify the engine even if saving the pack fails.
+	err = output.prepare_originals({ base_name + ".wasm" });
+	if (err != OK) {
+		return err;
+	}
+	{
+		ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
+		err = _export_project_files(p_preset, p_debug, p_flags, archive, output);
+	}
+	if (err == OK) {
+		err = output.publish(format);
+	}
+	if (err == OK && r_wasm_files) {
+		output.assets.erase(output.key(base_name + ".pck"));
+		for (const KeyValue<String, String> &asset : output.assets) {
+			r_wasm_files->insert(asset.value);
+		}
+	}
+	return err;
+}
+
+Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, ExportOutput &r_output) {
+	const String &path = r_output.path;
+
 	const String custom_html = p_preset->get("html/custom_html_shell");
 	const bool export_icon = p_preset->get("html/export_icon");
 	const bool pwa = p_preset->get("progressive_web_app/enabled");
 
-	const String base_dir = p_path.get_base_dir();
-	const String base_path = p_path.get_basename();
-	const String base_name = p_path.get_file().get_basename();
+	const String base_dir = path.get_base_dir();
+	const String base_path = path.get_basename();
+	const String base_name = path.get_file().get_basename();
 
-	if (!DirAccess::exists(base_dir)) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Target folder does not exist or is inaccessible: \"%s\""), base_dir));
-		return ERR_FILE_BAD_PATH;
+	// Recheck the generated destinations after export-begin plugins have run.
+	Error error = r_output.prepare_originals(get_generated_web_files(path.get_file(), export_icon, pwa));
+	if (error != OK) {
+		return error;
 	}
-
-	// Find the correct template
-	String template_path = p_debug ? custom_debug : custom_release;
-	template_path = template_path.strip_edges();
-	if (template_path.is_empty()) {
-		bool extensions = (bool)p_preset->get("variant/extensions_support");
-		bool thread_support = (bool)p_preset->get("variant/thread_support");
-		template_path = find_export_template(_get_template_name(extensions, thread_support, p_debug));
-	}
-
-	if (!template_path.is_empty() && !FileAccess::exists(template_path)) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Template file not found: \"%s\"."), template_path));
-		return ERR_FILE_NOT_FOUND;
-	}
-
 	// Export pck and shared objects
 	Vector<SharedObject> shared_objects;
 	String pck_path = base_path + ".pck";
-	Error error = save_pack(p_preset, p_debug, pck_path, &shared_objects);
+	r_output.assets[r_output.key(pck_path.get_file())] = pck_path.get_file();
+	error = save_pack(p_preset, p_debug, pck_path, &shared_objects);
 	if (error != OK) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), pck_path));
 		return error;
@@ -540,8 +772,41 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	{
 		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 		for (int i = 0; i < shared_objects.size(); i++) {
-			String dst = base_dir.path_join(shared_objects[i].path.get_file());
+			const String name = shared_objects[i].path.get_file();
+			String dst = base_dir.path_join(name);
+			// Web libraries can have any filename, including the C# exporter's .so suffix.
+			Ref<FileAccess> src = FileAccess::open(shared_objects[i].path, FileAccess::READ);
+			uint8_t magic[4];
+			if (src.is_null()) {
+				add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not read file: \"%s\"."), shared_objects[i].path));
+				return ERR_FILE_CANT_READ;
+			}
+			const int64_t size = src->get_length();
+			const uint64_t bytes_read = src->get_buffer(magic, sizeof(magic));
+			if (bytes_read != MIN((uint64_t)size, sizeof(magic))) {
+				add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not read file: \"%s\"."), shared_objects[i].path));
+				return ERR_FILE_CANT_READ;
+			}
+			error = r_output.prepare_originals({ name });
+			if (error != OK) {
+				return error;
+			}
+			if (bytes_read == sizeof(magic) && memcmp(magic, "\0asm", sizeof(magic)) == 0) {
+				r_output.assets[r_output.key(name)] = name;
+			} else {
+				r_output.assets.erase(r_output.key(name));
+			}
+			if (bytes_read == sizeof(magic) && decode_uint32(magic) == PACK_HEADER_MAGIC) {
+				r_output.record_original_pck(name);
+			}
+			src.unref();
+			if (name.has_extension("gz") || name.has_extension("br")) {
+				dst = r_output.stage(name);
+			}
 			error = da->copy(shared_objects[i].path, dst);
+			if (error == OK && FileAccess::get_size(dst) != size) {
+				error = ERR_FILE_CANT_WRITE;
+			}
 			if (error != OK) {
 				add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), shared_objects[i].path.get_file()));
 				return error;
@@ -550,7 +815,7 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	}
 
 	// Extract templates.
-	error = _extract_template(template_path, base_dir, base_name, pwa);
+	error = _process_template(p_template, pwa, r_output);
 	if (error) {
 		// Message is supplied by the subroutine method.
 		return error;
@@ -581,7 +846,7 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 
 	// Generate HTML file with replaced strings.
 	_fix_html(html, p_preset, base_name, p_debug, p_flags, shared_objects, file_sizes);
-	Error err = _write_or_error(html.ptr(), html.size(), p_path);
+	Error err = _write_or_error(html.ptr(), html.size(), path);
 	if (err != OK) {
 		// Message is supplied by the subroutine method.
 		return err;
@@ -615,14 +880,14 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 
 	// Generate the PWA worker and manifest
 	if (pwa) {
-		err = _build_pwa(p_preset, p_path, shared_objects);
+		err = _build_pwa(p_preset, path, shared_objects);
 		if (err != OK) {
 			// Message is supplied by the subroutine method.
 			return err;
 		}
 	}
 
-	return OK;
+	return r_output.install_raw_modules();
 }
 
 bool EditorExportPlatformWeb::poll_export() {
@@ -858,7 +1123,7 @@ Error EditorExportPlatformWeb::run(const Ref<EditorExportPreset> &p_preset, int 
 }
 
 Error EditorExportPlatformWeb::_export_project(const Ref<EditorExportPreset> &p_preset, int p_debug_flags) {
-	const String dest = EditorPaths::get_singleton()->get_temp_dir().path_join("web");
+	const String dest = EditorHTTPServer::get_web_root();
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (!da->dir_exists(dest)) {
 		Error err = da->make_dir_recursive(dest);
@@ -869,23 +1134,15 @@ Error EditorExportPlatformWeb::_export_project(const Ref<EditorExportPreset> &p_
 	}
 
 	const String basepath = dest.path_join("tmp_js_export");
-	Error err = export_project(p_preset, true, basepath + ".html", p_debug_flags);
+	HashSet<String> files;
+	Error err = _export_web_project(p_preset, true, basepath + ".html", p_debug_flags, true, &files);
 	if (err != OK) {
-		// Export generates several files, clean them up on failure.
-		DirAccess::remove_file_or_error(basepath + ".html");
-		DirAccess::remove_file_or_error(basepath + ".offline.html");
-		DirAccess::remove_file_or_error(basepath + ".js");
-		DirAccess::remove_file_or_error(basepath + ".audio.worklet.js");
-		DirAccess::remove_file_or_error(basepath + ".audio.position.worklet.js");
-		DirAccess::remove_file_or_error(basepath + ".service.worker.js");
-		DirAccess::remove_file_or_error(basepath + ".pck");
-		DirAccess::remove_file_or_error(basepath + ".png");
-		DirAccess::remove_file_or_error(basepath + ".side.wasm");
-		DirAccess::remove_file_or_error(basepath + ".wasm");
-		DirAccess::remove_file_or_error(basepath + ".icon.png");
-		DirAccess::remove_file_or_error(basepath + ".apple-touch-icon.png");
+		// Export writes in place. The previous page may now refer to a partially updated build.
+		server->stop();
+		return err;
 	}
-	return err;
+	server->set_wasm_files(files);
+	return OK;
 }
 
 Error EditorExportPlatformWeb::_launch_browser(const String &p_bind_host, const uint16_t p_bind_port, const bool p_use_tls) {
