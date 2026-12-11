@@ -427,7 +427,7 @@ Error EditorExportPlatformWeb::ExportOutput::check_path(const String &p_name) co
 	return OK;
 }
 
-Error EditorExportPlatformWeb::ExportOutput::process_sidecars(const HashSet<String> &p_names, SidecarAction p_action) {
+Error EditorExportPlatformWeb::ExportOutput::process_sidecars(const HashSet<String> &p_names, SidecarAction p_action, bool p_defer_sole_encodings) {
 	HashSet<String> to_remove;
 	auto recorded_name = [&](const String &p_name) -> String {
 		const String *stored = recorded_names.getptr(key(p_name));
@@ -454,6 +454,10 @@ Error EditorExportPlatformWeb::ExportOutput::process_sidecars(const HashSet<Stri
 	}
 	for (const String &requested : p_names) {
 		const String name = recorded_name(requested);
+		if (p_defer_sole_encodings && sole_encodings.has(name)) {
+			continue;
+		}
+		sole_encodings.erase(name);
 		if (to_remove.erase(name) && directory->remove(root.path_join(requested)) != OK) {
 			return fail(vformat(TTR("Could not remove compressed file: \"%s\"."), root.path_join(requested)), ERR_FILE_CANT_WRITE);
 		}
@@ -486,7 +490,7 @@ Error EditorExportPlatformWeb::ExportOutput::prepare_originals(const Vector<Stri
 			record_original_pck(name);
 		}
 	}
-	return process_sidecars(sidecars, p_check_only ? SidecarAction::CHECK : SidecarAction::REMOVE);
+	return process_sidecars(sidecars, p_check_only ? SidecarAction::CHECK : SidecarAction::REMOVE, true);
 }
 
 String EditorExportPlatformWeb::ExportOutput::get_pack_hash_path() const {
@@ -495,8 +499,12 @@ String EditorExportPlatformWeb::ExportOutput::get_pack_hash_path() const {
 
 bool EditorExportPlatformWeb::ExportOutput::can_save_separate_pack(const String &p_name) const {
 	const String original = is_representation(p_name) ? p_name.get_basename() : p_name;
-	if (original != p_name && (recorded_names.has(key(original)) || directory->file_exists(root.path_join(original)))) {
-		return false;
+	if (original != p_name) {
+		// A compressed-only asset reserves both encoding suffixes for its original URL.
+		if (recorded_names.has(key(original)) || directory->file_exists(root.path_join(original)) ||
+				recorded_names.has(key(original + ".gz")) || recorded_names.has(key(original + ".br"))) {
+			return false;
+		}
 	}
 	for (const String &owned : original_pcks) {
 		if (key(owned) == key(original) || directory->is_equivalent(root.path_join(owned), root.path_join(original))) {
@@ -672,6 +680,18 @@ Error EditorExportPlatformWeb::ExportOutput::begin(const String &p_path, Compres
 	has_record = true;
 	generated = list["generated"];
 	supplied = list["supplied"];
+	if (list.has("compressed_only_wasm")) {
+		const Variant streams = list["compressed_only_wasm"];
+		if (streams.get_type() != Variant::ARRAY) {
+			return fail(vformat(TTR("Invalid Web export ownership record: \"%s\"."), record), ERR_FILE_CORRUPT);
+		}
+		for (const Variant &name : Array(streams)) {
+			if (name.get_type() != Variant::STRING || (!generated.has(name) && !supplied.has(name))) {
+				return fail(vformat(TTR("Invalid Web export ownership record: \"%s\"."), record), ERR_FILE_CORRUPT);
+			}
+			sole_encodings.insert(name);
+		}
+	}
 	if (!p_pack_only) {
 		original_pcks.clear();
 	}
@@ -729,7 +749,15 @@ Error EditorExportPlatformWeb::ExportOutput::install_raw_modules() {
 		if (!file) {
 			continue;
 		}
-		if (FileAccess::exists(source_path(file->name.get_basename()))) {
+		const String original = file->name.get_basename();
+		bool conflicts = FileAccess::exists(source_path(original));
+		// Even without a raw file, the previous export still owns this URL. Do
+		// not install one of its encoding names as a different standalone module.
+		for (const char *suffix : { ".gz", ".br" }) {
+			const String *recorded = recorded_names.getptr(key(original + suffix));
+			conflicts |= recorded && sole_encodings.has(*recorded);
+		}
+		if (conflicts) {
 			return fail(vformat(TTR("Exported module name conflicts with a compressed representation: \"%s\"."), file->name), ERR_ALREADY_EXISTS);
 		}
 		// Retire any older sidecar ownership before replacing it with a raw original.
@@ -783,6 +811,14 @@ Error EditorExportPlatformWeb::ExportOutput::write_record(bool p_pack_only) {
 		list["generated"] = generated;
 		list["supplied"] = supplied;
 		list["original_pcks"] = original_pcks;
+		if (!sole_encodings.is_empty()) {
+			PackedStringArray streams;
+			for (const String &name : sole_encodings) {
+				streams.push_back(name);
+			}
+			streams.sort();
+			list["compressed_only_wasm"] = streams;
+		}
 		const CharString data = JSON::stringify(list).utf8();
 		const String temp = new_temp();
 		Error err = platform._write_or_error((const uint8_t *)data.get_data(), data.length(), temp);
@@ -799,7 +835,7 @@ Error EditorExportPlatformWeb::ExportOutput::write_record(bool p_pack_only) {
 	return OK;
 }
 
-Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format, bool p_pack_only) {
+Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format, bool p_pack_only, bool p_keep_wasm) {
 	if (!staged_pck.is_empty()) {
 		// Remember the final bytes after export-end hooks, outside the deployment folder.
 		const String hash = FileAccess::get_sha256(path);
@@ -817,8 +853,10 @@ Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format,
 			return FAILED;
 		}
 	}
+	Vector<String> omit_originals;
+	const String pack_key = key(path.get_file().get_basename() + ".pck");
+	const String suffix = p_format == COMPRESSION_BROTLI ? ".br" : ".gz";
 	if (p_format != COMPRESSION_DISABLED) {
-		const String suffix = p_format == COMPRESSION_BROTLI ? ".br" : ".gz";
 		for (const KeyValue<String, String> &asset : assets) {
 			const String &name = asset.value;
 			if (is_representation(name) && assets.has(key(name.get_basename()))) {
@@ -828,6 +866,16 @@ Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format,
 			Error err;
 			Ref<FileAccess> src = FileAccess::open(source_path(name), FileAccess::READ, &err);
 			const String temp = stage(name + suffix);
+			if (err == OK && !p_keep_wasm && asset.key != pack_key) {
+				// Only omit files written by this export. Later hooks or generated files can
+				// replace a template member, so check the final bytes, not the extension.
+				err = check_path(name);
+				uint8_t magic[4];
+				if (err == OK && src->get_buffer(magic, sizeof(magic)) == sizeof(magic) && memcmp(magic, "\0asm", sizeof(magic)) == 0) {
+					omit_originals.push_back(name);
+				}
+				src->seek(0);
+			}
 			if (err == OK) {
 				err = encode_to_file(**src, temp, p_format == COMPRESSION_BROTLI);
 			}
@@ -837,42 +885,111 @@ Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format,
 		}
 	}
 	Vector<String> publication_order;
+	HashSet<String> publication_names;
+	HashMap<String, String> publication_hashes;
+	auto is_generated = [&](const StagedFile &p_file) {
+		return p_format != COMPRESSION_DISABLED && assets.has(key(p_file.name.get_basename()));
+	};
 	for (const KeyValue<String, StagedFile> &entry : staged) {
 		const StagedFile &file = entry.value;
 		const String original = file.name.get_basename();
-		const bool encoded = p_format != COMPRESSION_DISABLED && assets.has(key(original));
 		const String raw = source_path(original);
-		if (!encoded && FileAccess::exists(raw)) {
+		if (!is_generated(file) && FileAccess::exists(raw)) {
 			Error err = check_representation(file.temp, raw, file.name.has_extension("br"));
 			if (err != OK) {
 				return fail(vformat(TTR("Could not verify the template file \"%s\" against its exported original: %s."), file.name, error_names[err]), err);
 			}
 		}
-		Error err = process_sidecars({ file.name }, SidecarAction::REMOVE);
-		if (err != OK) {
-			return err;
-		}
 		const String hash = FileAccess::get_sha256(file.temp);
 		if (hash.is_empty()) {
 			return fail(vformat(TTR("Could not read file: \"%s\"."), file.temp), ERR_FILE_CANT_READ);
 		}
-		Dictionary &group = encoded ? generated : supplied;
-		group[file.name] = hash;
+		publication_names.insert(file.name);
+		publication_hashes[entry.key] = hash;
 		publication_order.push_back(entry.key);
 	}
 
-	// Persist ownership first. A retry can recover even if a later rename fails.
-	Error err = write_record(p_pack_only);
+	// Validate every staged file and destination before removing any streams.
+	Error err = process_sidecars(publication_names, SidecarAction::REMOVE, true);
+	if (err != OK) {
+		return err;
+	}
+	auto record_publication = [&](const String &p_key, const StagedFile &p_file) {
+		Dictionary &group = is_generated(p_file) ? generated : supplied;
+		group[p_file.name] = publication_hashes[p_key];
+	};
+	// Persist ownership of new files first. Keep the old digest for a previous
+	// export's sole stream until it has been atomically replaced.
+	for (const String &name : publication_order) {
+		if (!recorded_names.has(name)) {
+			record_publication(name, staged[name]);
+		}
+	}
+	err = write_record(p_pack_only);
 	if (err != OK) {
 		return err;
 	}
 	// Publish a staged template file before any representation of that file.
 	publication_order.sort();
+	Error publication_error = OK;
+	bool replaced_stream = false;
+	HashSet<String> obsolete(sole_encodings);
 	for (const String &name : publication_order) {
 		const StagedFile &file = staged[name];
 		const String dest = root.path_join(file.name);
-		if (publish_file(file.temp, dest) != OK) {
-			return fail(vformat(TTR("Could not publish compressed file: \"%s\"."), dest), ERR_FILE_CANT_WRITE);
+		const String *previous = recorded_names.getptr(name); // Only deferred sole streams remain.
+		if (publish_file(file.temp, dest, previous != nullptr) != OK) {
+			publication_error = fail(vformat(TTR("Could not publish compressed file: \"%s\"."), dest), ERR_FILE_CANT_WRITE);
+			break;
+		}
+		if (previous) {
+			generated.erase(*previous);
+			supplied.erase(*previous);
+			obsolete.erase(*previous);
+			sole_encodings.erase(*previous);
+			sole_encodings.insert(file.name);
+			recorded_names.erase(name);
+			record_publication(name, file);
+			replaced_stream = true;
+		}
+	}
+	if (replaced_stream) {
+		err = write_record(p_pack_only);
+		if (err != OK) {
+			return err;
+		}
+	}
+	if (publication_error != OK) {
+		return publication_error;
+	}
+	if (!p_pack_only) {
+		// Retire the previous streams that were not replaced only once all new
+		// representations are on disk. A pack-only export must leave them alone.
+		err = process_sidecars(obsolete, SidecarAction::REMOVE_OBSOLETE);
+		if (err != OK) {
+			return err;
+		}
+		HashSet<String> next_sole_encodings;
+		for (const String &name : omit_originals) {
+			next_sole_encodings.insert(name + suffix);
+		}
+		if (!obsolete.is_empty() || next_sole_encodings != sole_encodings) {
+			// Record the intentional omissions before removing the raw files. A
+			// failed re-export may temporarily leave raw bytes at these paths.
+			sole_encodings = std::move(next_sole_encodings);
+			err = write_record(false);
+			if (err != OK) {
+				return err;
+			}
+		}
+	}
+	for (const String &name : omit_originals) {
+		err = check_path(name);
+		if (err != OK) {
+			return err;
+		}
+		if (directory->remove(root.path_join(name)) != OK) {
+			return fail(vformat(TTR("Could not remove uncompressed WebAssembly file: \"%s\"."), name), ERR_FILE_CANT_WRITE);
 		}
 	}
 	return close();

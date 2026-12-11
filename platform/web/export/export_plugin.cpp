@@ -465,7 +465,8 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 #ifdef WEB_BROTLI_ENABLED
 	compression_formats += ",Brotli";
 #endif
-	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "variant/compression_format", PROPERTY_HINT_ENUM, compression_formats), COMPRESSION_DISABLED));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "variant/compression_format", PROPERTY_HINT_ENUM, compression_formats), COMPRESSION_DISABLED, true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/keep_uncompressed_wasm"), false));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_desktop"), true)); // S3TC
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_mobile"), false)); // ETC or ETC2, depending on renderer
 
@@ -493,6 +494,10 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
 	bool advanced_options_enabled = p_preset->are_advanced_options_enabled();
 	if (p_option == "custom_template/debug" || p_option == "custom_template/release") {
 		return advanced_options_enabled;
+	}
+
+	if (p_option == "variant/keep_uncompressed_wasm") {
+		return int(p_preset->get("variant/compression_format")) != COMPRESSION_DISABLED;
 	}
 
 	if (p_option == "threads/godot_pool_size" || p_option == "threads/emscripten_pool_size") {
@@ -717,7 +722,7 @@ Error EditorExportPlatformWeb::_export_web_project(const Ref<EditorExportPreset>
 	}
 	// Retire obsolete generated streams before a hook can change any originals.
 	for (const Variant &name : output.generated.keys()) {
-		err = output.process_sidecars({ name }, ExportOutput::SidecarAction::REMOVE_OBSOLETE);
+		err = output.process_sidecars({ name }, ExportOutput::SidecarAction::REMOVE_OBSOLETE, true);
 		if (err != OK) {
 			return err;
 		}
@@ -732,7 +737,9 @@ Error EditorExportPlatformWeb::_export_web_project(const Ref<EditorExportPreset>
 		err = _export_project_files(p_preset, p_debug, p_flags, archive, known_names, output);
 	}
 	if (err == OK) {
-		err = output.publish(format);
+		// The built-in run server also supports clients that request the identity encoding.
+		const bool keep_wasm = r_wasm_files || bool(p_preset->get("variant/keep_uncompressed_wasm"));
+		err = output.publish(format, false, keep_wasm);
 	}
 	if (err == OK && r_wasm_files) {
 		output.assets.erase(output.key(base_name + ".pck"));
