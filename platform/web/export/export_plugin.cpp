@@ -729,7 +729,7 @@ Error EditorExportPlatformWeb::_export_web_project(const Ref<EditorExportPreset>
 	}
 	{
 		ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
-		err = _export_project_files(p_preset, p_debug, p_flags, archive, output);
+		err = _export_project_files(p_preset, p_debug, p_flags, archive, known_names, output);
 	}
 	if (err == OK) {
 		err = output.publish(format);
@@ -743,7 +743,7 @@ Error EditorExportPlatformWeb::_export_web_project(const Ref<EditorExportPreset>
 	return err;
 }
 
-Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, ExportOutput &r_output) {
+Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, const Vector<String> &p_output_names, ExportOutput &r_output) {
 	const String &path = r_output.path;
 
 	const String custom_html = p_preset->get("html/custom_html_shell");
@@ -769,12 +769,35 @@ Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPrese
 		return error;
 	}
 
+	// Shared objects are flattened beside the page. A different library or a
+	// template file must not silently replace the preloaded dn2cpp game module.
+	const String game_key = r_output.key("libdn2cpp.wasm");
+	String game_source;
+	for (const SharedObject &object : shared_objects) {
+		if (r_output.key(object.path.get_file()) != game_key) {
+			continue;
+		}
+		const String source = ProjectSettings::get_singleton()->globalize_path(object.path);
+		if (!game_source.is_empty()) {
+			if (!r_output.directory->is_equivalent(game_source, source)) {
+				return r_output.fail(vformat(TTR("Two shared libraries would be exported as \"%s\": \"%s\" and \"%s\"."), object.path.get_file(), game_source, object.path), ERR_ALREADY_EXISTS);
+			}
+			continue;
+		}
+		game_source = source;
+		for (const String &name : p_output_names) {
+			if (r_output.key(name) == game_key) {
+				return r_output.fail(vformat(TTR("Web export output \"%s\" conflicts with the dn2cpp game module. Choose a different export filename or template."), name), ERR_ALREADY_EXISTS);
+			}
+		}
+	}
+
 	{
 		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 		for (int i = 0; i < shared_objects.size(); i++) {
 			const String name = shared_objects[i].path.get_file();
 			String dst = base_dir.path_join(name);
-			// Web libraries can have any filename, including the C# exporter's .so suffix.
+			// Third-party Wasm libraries may use any extension.
 			Ref<FileAccess> src = FileAccess::open(shared_objects[i].path, FileAccess::READ);
 			uint8_t magic[4];
 			if (src.is_null()) {

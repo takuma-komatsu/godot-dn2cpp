@@ -23,9 +23,8 @@ namespace GodotTools.Export
     /// The dn2cpp export backend. Takes the published game IL and produces the
     /// same artifact shape a NativeAOT publish does — a shared library exporting
     /// <c>godotsharp_game_main_init</c>, which the engine's
-    /// <c>try_load_native_aot_library</c> opens from
-    /// <c>data_{project}_{platform}_{arch}/</c>. Nothing in the engine or in the
-    /// export templates knows dn2cpp exists.
+    /// <c>try_load_native_aot_library</c> loads. Native exports keep the
+    /// platform's NativeAOT naming convention. Web preloads a Wasm side module.
     ///
     /// Everything the two steps need — a native transpiler, the runtime sources,
     /// a pinned framework closure — travels in the toolchain bundle; the host only
@@ -938,19 +937,10 @@ namespace GodotTools.Export
             // lib<name>.so and lets the linker find it in the APK's lib/<abi>/, so
             // there the prefix is the whole point: keep it.
             //
-            // On the Web the prefix goes, for a third reason. Emscripten names the
-            // side module lib<name>.so like any other SHARED target, but the engine
-            // asks for <name>.so: there is no web branch in
-            // try_load_native_aot_library, so the Web takes the UNIX_ENABLED one.
-            // That name is never opened as a path — OS_Web strips the directory and
-            // dlopens the bare file name, which resolves out of the loader's registry
-            // of libraries it preloaded before main(), keyed on the file name the Web
-            // exporter copied next to index.html. That is the staged file's name. So
-            // the staged file must be exactly <assembly>.so: on this platform the
-            // name is not a convention, it is the entire lookup. Desktop Linux lands
-            // on the same staged name by taking that UNIX_ENABLED branch for real.
+            // Emscripten also builds lib<target>.so. The public Web filename below
+            // is the preload registry key used by try_load_native_aot_library.
             //
-            // Windows is the fourth, and the only one whose BUILT name is not decided
+            // Windows is the only one whose BUILT name is not decided
             // by the platform alone: the no-'lib'-prefix rule is the MSVC ABI's, not
             // Windows's. cmake sets CMAKE_SHARED_LIBRARY_PREFIX from the toolchain,
             // so cl.exe and clang-cl write <name>.dll while an MSYS2/MinGW clang++ —
@@ -985,9 +975,10 @@ namespace GodotTools.Export
             }
 
             RecreateDirectory(stageDir);
-            string stagedName = targetsWindows ? $"{assemblyName}.dll"
+            string stagedName = targetsWeb ? "libdn2cpp.wasm"
+                : targetsWindows ? $"{assemblyName}.dll"
                 : targetsAndroid ? $"lib{assemblyName}.so"
-                : targetsWeb || targetsLinux ? $"{assemblyName}.so"
+                : targetsLinux ? $"{assemblyName}.so"
                 : $"{assemblyName}.dylib";
             string stagedLibrary = Path.Combine(stageDir, stagedName);
             File.Copy(builtLibrary, stagedLibrary, overwrite: true);
@@ -1020,10 +1011,17 @@ namespace GodotTools.Export
                         "not exist.");
                 }
 
-                string stagedSharedObject = Path.Combine(stageDir, Path.GetFileName(sharedObject));
+                string fileName = Path.GetFileName(sharedObject);
+                if (targetsWeb && string.Equals(fileName, stagedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"The '{ExtraSharedObjectsSetting}' entry '{sharedObject}' conflicts with the C# Web game module '{stagedName}'.");
+                }
+
+                string stagedSharedObject = Path.Combine(stageDir, fileName);
                 File.Copy(sharedObject, stagedSharedObject, overwrite: true);
                 if (targetsWeb)
-                    _stagedWebModules.Add(Path.GetFileName(sharedObject));
+                    _stagedWebModules.Add(fileName);
                 LogLine($"staged {stagedSharedObject}");
                 GD.Print($"dn2cpp: staged extra shared object {stagedSharedObject}");
             }
