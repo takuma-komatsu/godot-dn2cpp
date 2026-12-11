@@ -167,7 +167,7 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	Error _write_or_error(const uint8_t *p_content, int p_len, String p_path);
 
 	Error _export_web_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, bool p_notify, HashSet<String> *r_wasm_files = nullptr);
-	Error _export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, ExportOutput &r_output);
+	Error _export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, const Vector<String> &p_output_names, ExportOutput &r_output);
 	Error _get_compression_format(const Ref<EditorExportPreset> &p_preset, CompressionFormat &r_format);
 	Error _export_web_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, const Vector<String> *p_patches);
 

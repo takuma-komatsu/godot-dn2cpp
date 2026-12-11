@@ -490,6 +490,10 @@ godot_plugins_initialize_fn initialize_hostfxr_and_godot_plugins(bool &r_runtime
 }
 
 godot_plugins_initialize_fn try_load_native_aot_library(void *&r_aot_dll_handle) {
+#ifdef WEB_ENABLED
+	// The Web exporter only supports dn2cpp. Emscripten preloads this exact name.
+	String native_aot_so_path = "libdn2cpp.wasm";
+#else
 	String assembly_name = Path::get_csharp_project_name();
 
 #if defined(WINDOWS_ENABLED)
@@ -503,6 +507,7 @@ godot_plugins_initialize_fn try_load_native_aot_library(void *&r_aot_dll_handle)
 #else
 #error "Platform not supported (yet?)"
 #endif
+#endif // WEB_ENABLED
 
 	Error err = OS::get_singleton()->open_dynamic_library(native_aot_so_path, r_aot_dll_handle);
 
