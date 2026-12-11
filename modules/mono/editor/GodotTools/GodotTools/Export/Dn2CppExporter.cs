@@ -2638,7 +2638,8 @@ namespace GodotTools.Export
                 if (!exportPath.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
                     return;
 
-                // The platform writes through Godot's file API, which accepts res:// paths.
+                // The Web exporter accepts Godot paths and either directory separator.
+                exportPath = exportPath.Replace('\\', '/');
                 string baseDir = Path.GetDirectoryName(Path.GetFullPath(ProjectSettings.GlobalizePath(exportPath)))!;
                 string basename = Path.GetFileNameWithoutExtension(exportPath);
                 string mainWasm = Path.Combine(baseDir, basename + ".wasm");

@@ -25,7 +25,12 @@ if env.editor_build:
     )
     for e in env.platform_exporters:
         # Add all .cpp files in export folder
-        env.add_source_files(env.editor_sources, f"../platform/{e}/export/*.cpp")
+        exporter_env = env
+        if e == "web" and env["brotli"] and env["builtin_brotli"]:
+            # Only the bundled encoder is built with recoverable allocation failures.
+            exporter_env = env.Clone()
+            exporter_env.Append(CPPDEFINES=["WEB_BROTLI_ENABLED"])
+        exporter_env.add_source_files(env.editor_sources, f"../platform/{e}/export/*.cpp")
 
     # Core API documentation.
     docs = []

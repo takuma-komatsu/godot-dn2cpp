@@ -41,6 +41,54 @@ Android dn2cpp exports use the same Android NDK as the stock 4.7.2 templates:
 Editor Settings. An explicit `ANDROID_NDK_ROOT` or `ANDROID_NDK_HOME` must
 point to the same revision; other installed NDKs are not selected automatically.
 
+### Serving compressed Web exports
+
+In a Web preset, **Variant → Compression Format** defaults to **Disabled**.
+**Gzip** or **Brotli** adds a `.gz` or `.br` copy of the project pack, engine
+WebAssembly and exported WebAssembly side modules. Budget disk space for both
+representations. Deploy them together and remove obsolete sidecars when updating
+a hosted export. The page requests the original URLs, so a plain static server
+or the editor preview can serve the originals. Disabled also copies any
+compressed files supplied by a custom template. Brotli export requires an
+editor built with the bundled Brotli encoder.
+
+Use separate, non-overlapping output folders for compressed projects and pages.
+Keep each export on one filesystem so the editor can publish completed files
+by rename. A pack-only export or PCK patch can update the matching pack there.
+Keep `.godot-web-compression` in the local folder. It identifies the project
+and target and records the hashes of generated and template-supplied files.
+If an existing sidecar has unknown ownership or has been replaced, move it
+aside or export to a fresh folder. The server only needs the game assets.
+
+Exports to the same folder run one at a time. Retry a busy export after the
+first finishes. If the editor was interrupted, move `.godot-web-export.lock`
+aside once all exporters have stopped. Keep the output folder free of other
+writers during export. Template files must use unlinked paths inside the
+folder. A packaged sidecar with a corresponding original must decode to its
+final exported bytes. Checking a packaged Brotli pair requires Brotli support
+in the editor.
+
+For example, this Caddyfile serves an export from `/srv/game`. Set the Wasm
+matcher to include any side modules with other extensions. Here the C# assembly
+is named `Game.so`.
+
+```caddyfile
+game.example.com {
+    root * /srv/game
+    @wasm path *.wasm /Game.so
+    header @wasm Content-Type application/wasm
+    file_server {
+        precompressed br gzip
+    }
+}
+```
+
+The server selects a sidecar using `Accept-Encoding` and sends
+`Content-Encoding: br` or `Content-Encoding: gzip` with the original media type.
+Keep `Vary: Accept-Encoding` on both encoded and identity responses so caches
+can distinguish them. Configure proxies and CDNs to pass through already
+encoded responses without compressing them again. [Caddy file server reference](https://caddyserver.com/docs/caddyfile/directives/file_server)
+
 This fork is not intended as a pull request to upstream Godot. Everything below
 is the stock Godot README, unchanged.
 

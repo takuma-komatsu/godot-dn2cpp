@@ -32,6 +32,7 @@
 
 #include "core/io/stream_peer_tls.h"
 #include "core/io/tcp_server.h"
+#include "core/templates/hash_set.h"
 
 class EditorHTTPServer : public RefCounted {
 	GDSOFTCLASS(EditorHTTPServer, RefCounted);
@@ -39,6 +40,7 @@ class EditorHTTPServer : public RefCounted {
 private:
 	Ref<TCPServer> server;
 	HashMap<String, String> mimes;
+	HashSet<String> wasm_files;
 	Ref<StreamPeerTCP> tcp;
 	Ref<StreamPeerTLS> tls;
 	Ref<StreamPeer> peer;
@@ -65,6 +67,8 @@ public:
 	~EditorHTTPServer();
 
 	void stop();
+	static String get_web_root();
+	void set_wasm_files(const HashSet<String> &p_files);
 	Error listen(int p_port, IPAddress p_address, bool p_use_tls, String p_tls_key, String p_tls_cert);
 	bool is_listening() const;
 };

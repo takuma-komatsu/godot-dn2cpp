@@ -30,6 +30,7 @@
 
 #include "editor_http_server.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "editor/file_system/editor_paths.h"
@@ -88,10 +89,11 @@ void EditorHTTPServer::_send_response() {
 	const int query_index = req[1].find_char('?');
 	const String path = (query_index == -1) ? req[1] : req[1].substr(0, query_index);
 
-	const String req_file = path.get_file();
-	const String req_ext = path.get_extension();
-	const String cache_path = EditorPaths::get_singleton()->get_temp_dir().path_join("web");
-	const String filepath = cache_path.path_join(req_file);
+	// Resolve decoded names only through the filenames registered by the current export.
+	const HashSet<String>::Iterator wasm = wasm_files.find(path.trim_prefix("/").uri_file_decode());
+	const String req_file = wasm ? *wasm : path.get_file();
+	const String req_ext = wasm ? String("wasm") : path.get_extension();
+	const String filepath = get_web_root().path_join(req_file);
 
 	if (!mimes.has(req_ext) || !FileAccess::exists(filepath)) {
 		String s = "HTTP/1.1 404 Not Found\r\n";
@@ -240,6 +242,15 @@ Error EditorHTTPServer::listen(int p_port, IPAddress p_address, bool p_use_tls, 
 bool EditorHTTPServer::is_listening() const {
 	MutexLock lock(server_lock);
 	return server->is_listening();
+}
+
+String EditorHTTPServer::get_web_root() {
+	return EditorPaths::get_singleton()->get_temp_dir().path_join("web").path_join(ProjectSettings::get_singleton()->get_resource_path().sha256_text());
+}
+
+void EditorHTTPServer::set_wasm_files(const HashSet<String> &p_files) {
+	MutexLock lock(server_lock);
+	wasm_files = p_files;
 }
 
 EditorHTTPServer::EditorHTTPServer() {

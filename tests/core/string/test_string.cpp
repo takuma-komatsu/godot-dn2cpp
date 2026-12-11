@@ -1883,6 +1883,8 @@ TEST_CASE("[String] uri_encode/unescape") {
 	CHECK(s.uri_encode() == t);
 	CHECK(t.uri_decode() == s);
 	CHECK(x4.uri_file_decode() == x4);
+	CHECK(String("C%2b%2B.so").uri_file_decode() == "C++.so");
+	CHECK(String("%e2%82%Ac+%2G").uri_file_decode() == U"€+%2G");
 	CHECK(x4.uri_decode() == U"file name");
 }
 
