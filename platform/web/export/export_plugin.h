@@ -119,6 +119,7 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 		String staged_pck;
 		Dictionary generated;
 		Dictionary supplied;
+		HashSet<String> sole_encodings; // Owned streams with intentionally omitted Wasm originals.
 		HashMap<String, String> recorded_names; // Preserve the spelling of owned directory entries.
 		HashMap<String, String> assets; // Filesystem key to original relative filename.
 		struct StagedFile {
@@ -148,13 +149,13 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 		Error check_path(const String &p_name) const;
 		void record_original_pck(const String &p_name);
 		Error prepare_originals(const Vector<String> &p_names, bool p_check_only = false);
-		Error process_sidecars(const HashSet<String> &p_names, SidecarAction p_action);
+		Error process_sidecars(const HashSet<String> &p_names, SidecarAction p_action, bool p_defer_sole_encodings = false);
 		String new_temp();
 		String stage(const String &p_name);
 		String source_path(const String &p_name) const;
 		Error install_raw_modules();
 		Error write_record(bool p_pack_only);
-		Error publish(CompressionFormat p_format, bool p_pack_only = false);
+		Error publish(CompressionFormat p_format, bool p_pack_only, bool p_keep_wasm = true);
 		Error fail(const String &p_message, Error p_error) const;
 	};
 
