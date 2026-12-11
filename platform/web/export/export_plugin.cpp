@@ -220,7 +220,7 @@ void EditorExportPlatformWeb::_replace_strings(const HashMap<String, String> &p_
 	}
 }
 
-void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<EditorExportPreset> &p_preset, const String &p_name, bool p_debug, BitField<EditorExportPlatform::DebugFlags> p_flags, const Vector<SharedObject> p_shared_objects, const Dictionary &p_file_sizes) {
+void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<EditorExportPreset> &p_preset, const String &p_name, bool p_debug, BitField<EditorExportPlatform::DebugFlags> p_flags, const Vector<SharedObject> p_shared_objects, const Dictionary &p_file_sizes, const Dictionary &p_compressed_urls) {
 	// Engine.js config
 	Dictionary config;
 	Array libs;
@@ -239,6 +239,9 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 	config["executable"] = p_name;
 	config["args"] = args;
 	config["fileSizes"] = p_file_sizes;
+	if (!p_compressed_urls.is_empty()) {
+		config["compressedUrls"] = p_compressed_urls;
+	}
 	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
 
 	config["godotPoolSize"] = p_preset->get("threads/godot_pool_size");
@@ -314,7 +317,7 @@ Error EditorExportPlatformWeb::_add_manifest_icon(const Ref<EditorExportPreset> 
 	return err;
 }
 
-Error EditorExportPlatformWeb::_build_pwa(const Ref<EditorExportPreset> &p_preset, const String p_path, const Vector<SharedObject> &p_shared_objects) {
+Error EditorExportPlatformWeb::_build_pwa(const Ref<EditorExportPreset> &p_preset, const String p_path, const Vector<SharedObject> &p_shared_objects, const Dictionary &p_compressed_urls) {
 	String proj_name = get_project_setting(p_preset, "application/config/name");
 	if (proj_name.is_empty()) {
 		proj_name = "Godot Game";
@@ -348,13 +351,14 @@ Error EditorExportPlatformWeb::_build_pwa(const Ref<EditorExportPreset> &p_prese
 
 	// Heavy files that are cached on demand.
 	Array opt_cache_files = {
-		name + ".wasm",
-		name + ".pck"
+		p_compressed_urls.get(name + ".wasm", name + ".wasm"),
+		p_compressed_urls.get(name + ".pck", name + ".pck")
 	};
 	if (extensions) {
-		opt_cache_files.push_back(name + ".side.wasm");
+		opt_cache_files.push_back(p_compressed_urls.get(name + ".side.wasm", name + ".side.wasm"));
 		for (int i = 0; i < p_shared_objects.size(); i++) {
-			opt_cache_files.push_back(p_shared_objects[i].path.get_file());
+			const String file = p_shared_objects[i].path.get_file();
+			opt_cache_files.push_back(p_compressed_urls.get(file, file));
 		}
 	}
 	replaces["___GODOT_OPT_CACHE___"] = Variant(opt_cache_files).to_json_string();
@@ -466,7 +470,7 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	compression_formats += ",Brotli";
 #endif
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "variant/compression_format", PROPERTY_HINT_ENUM, compression_formats), COMPRESSION_DISABLED, true));
-	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/keep_uncompressed_wasm"), false));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/keep_uncompressed_files"), false));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_desktop"), true)); // S3TC
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_mobile"), false)); // ETC or ETC2, depending on renderer
 
@@ -496,7 +500,7 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
 		return advanced_options_enabled;
 	}
 
-	if (p_option == "variant/keep_uncompressed_wasm") {
+	if (p_option == "variant/keep_uncompressed_files") {
 		return int(p_preset->get("variant/compression_format")) != COMPRESSION_DISABLED;
 	}
 
@@ -638,6 +642,17 @@ Error EditorExportPlatformWeb::_export_web_pack(const Ref<EditorExportPreset> &p
 	}
 	const String name = output.path.get_file();
 	const String &pack_path = output.staged_pck.is_empty() ? output.path : output.staged_pck;
+	// The page of a compressed-only project export requests its pack by the encoded name.
+	bool keep_pack = true;
+	for (const CompressionFormat encoding : { COMPRESSION_GZIP, COMPRESSION_BROTLI }) {
+		const String *stream = output.recorded_names.getptr(output.key(name + (encoding == COMPRESSION_BROTLI ? ".br" : ".gz")));
+		if (stream && output.sole_encodings.has(*stream)) {
+			if (format != encoding) {
+				return output.fail(vformat(TTR("The exported page requests the compressed pack \"%s\". Export the pack with the same compression format, or export the project again."), *stream), ERR_INVALID_PARAMETER);
+			}
+			keep_pack = false;
+		}
+	}
 	if (!p_patches) {
 		err = output.prepare_originals({ name });
 		if (err != OK) {
@@ -668,7 +683,7 @@ Error EditorExportPlatformWeb::_export_web_pack(const Ref<EditorExportPreset> &p
 		// A filesystem may normalize the name when creating a new pack.
 		err = output.read_pack_name();
 	}
-	return err == OK ? output.publish(format, true) : err;
+	return err == OK ? output.publish(format, true, keep_pack) : err;
 }
 
 static Vector<String> get_generated_web_files(const String &p_filename, bool p_export_icon, bool p_pwa) {
@@ -732,14 +747,15 @@ Error EditorExportPlatformWeb::_export_web_project(const Ref<EditorExportPreset>
 	if (err != OK) {
 		return err;
 	}
+	// The built-in run server also supports clients that request the identity encoding.
+	const bool keep_files = r_wasm_files || bool(p_preset->get("variant/keep_uncompressed_files"));
+	const String encoded_suffix = (format == COMPRESSION_DISABLED || keep_files) ? String() : (format == COMPRESSION_BROTLI ? ".br" : ".gz");
 	{
 		ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
-		err = _export_project_files(p_preset, p_debug, p_flags, archive, known_names, output);
+		err = _export_project_files(p_preset, p_debug, p_flags, archive, known_names, encoded_suffix, output);
 	}
 	if (err == OK) {
-		// The built-in run server also supports clients that request the identity encoding.
-		const bool keep_wasm = r_wasm_files || bool(p_preset->get("variant/keep_uncompressed_wasm"));
-		err = output.publish(format, false, keep_wasm);
+		err = output.publish(format, false, keep_files);
 	}
 	if (err == OK && r_wasm_files) {
 		output.assets.erase(output.key(base_name + ".pck"));
@@ -750,7 +766,7 @@ Error EditorExportPlatformWeb::_export_web_project(const Ref<EditorExportPreset>
 	return err;
 }
 
-Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, const Vector<String> &p_output_names, ExportOutput &r_output) {
+Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, const Vector<String> &p_output_names, const String &p_encoded_suffix, ExportOutput &r_output) {
 	const String &path = r_output.path;
 
 	const String custom_html = p_preset->get("html/custom_html_shell");
@@ -862,6 +878,22 @@ Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPrese
 		file_sizes[base_name + ".wasm"] = (uint64_t)f->get_length();
 	}
 
+	// Without uncompressed files, the page requests the pack and each module by its encoded name.
+	// Publication encodes every asset, even one that a hook makes non-Wasm.
+	Dictionary compressed_urls;
+	if (!p_encoded_suffix.is_empty()) {
+		Vector<String> requested = { pck_path.get_file(), base_name + ".wasm", base_name + ".side.wasm" };
+		for (const SharedObject &object : shared_objects) {
+			requested.push_back(object.path.get_file());
+		}
+		for (const String &name : requested) {
+			const String *asset = r_output.assets.getptr(r_output.key(name));
+			if (asset) {
+				compressed_urls[name] = *asset + p_encoded_suffix;
+			}
+		}
+	}
+
 	// Read the HTML shell file (custom or from template).
 	const String html_path = custom_html.is_empty() ? base_path + ".html" : custom_html;
 	Vector<uint8_t> html;
@@ -875,7 +907,7 @@ Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPrese
 	f.unref(); // close file.
 
 	// Generate HTML file with replaced strings.
-	_fix_html(html, p_preset, base_name, p_debug, p_flags, shared_objects, file_sizes);
+	_fix_html(html, p_preset, base_name, p_debug, p_flags, shared_objects, file_sizes, compressed_urls);
 	Error err = _write_or_error(html.ptr(), html.size(), path);
 	if (err != OK) {
 		// Message is supplied by the subroutine method.
@@ -910,7 +942,7 @@ Error EditorExportPlatformWeb::_export_project_files(const Ref<EditorExportPrese
 
 	// Generate the PWA worker and manifest
 	if (pwa) {
-		err = _build_pwa(p_preset, path, shared_objects);
+		err = _build_pwa(p_preset, path, shared_objects, compressed_urls);
 		if (err != OK) {
 			// Message is supplied by the subroutine method.
 			return err;

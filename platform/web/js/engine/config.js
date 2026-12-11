@@ -135,6 +135,11 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		fileSizes: [],
 		/**
 		 * @ignore
+		 * @type {Object<string, string>}
+		 */
+		compressedUrls: {},
+		/**
+		 * @ignore
 		 * @type {number}
 		 */
 		emscriptenPoolSize: 8,
@@ -269,11 +274,22 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.serviceWorker = parse('serviceWorker', this.serviceWorker);
 		this.gdextensionLibs = parse('gdextensionLibs', this.gdextensionLibs);
 		this.fileSizes = parse('fileSizes', this.fileSizes);
+		this.compressedUrls = parse('compressedUrls', this.compressedUrls);
 		this.emscriptenPoolSize = parse('emscriptenPoolSize', this.emscriptenPoolSize);
 		this.godotPoolSize = parse('godotPoolSize', this.godotPoolSize);
 		this.args = parse('args', this.args);
 		this.onExecute = parse('onExecute', this.onExecute);
 		this.onExit = parse('onExit', this.onExit);
+	};
+
+	/**
+	 * @ignore
+	 * @param {string} file
+	 * @return {string}
+	 */
+	Config.prototype.getFileUrl = function (file) {
+		const url = this.compressedUrls[file];
+		return typeof url === 'string' ? url : file;
 	};
 
 	/**
@@ -284,6 +300,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 	Config.prototype.getModuleConfig = function (loadPath, response) {
 		let r = response;
 		const gdext = this.gdextensionLibs;
+		const me = this;
 		return {
 			'print': this.onPrint,
 			'printErr': this.onPrintError,
@@ -306,8 +323,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 				return {};
 			},
 			'locateFile': function (path) {
+				// Dynamic libraries keep their names; only their fetch URLs change.
 				if (!path.startsWith('godot.')) {
-					return path;
+					return me.getFileUrl(path);
 				} else if (path.endsWith('.audio.worklet.js')) {
 					return `${loadPath}.audio.worklet.js`;
 				} else if (path.endsWith('.audio.position.worklet.js')) {
@@ -317,9 +335,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 				} else if (path in gdext) {
 					return path;
 				} else if (path.endsWith('.side.wasm')) {
-					return `${loadPath}.side.wasm`;
+					return me.getFileUrl(`${loadPath}.side.wasm`);
 				} else if (path.endsWith('.wasm')) {
-					return `${loadPath}.wasm`;
+					return me.getFileUrl(`${loadPath}.wasm`);
 				}
 				return path;
 			},
