@@ -62,6 +62,18 @@ if env["brotli"] and env["builtin_brotli"]:
     env_thirdparty.add_source_files(thirdparty_obj, thirdparty_brotli_sources)
     if env.editor_build and "web" in env.platform_exporters:
         env_brotli_enc = env_thirdparty.Clone()
+        # The sanitized editor can exceed the 32-bit displacement range for .eh_frame relocations.
+        if (
+            env["platform"] == "linuxbsd"
+            and env["arch"] == "x86_64"
+            and env.dev_build
+            and env["precision"] == "double"
+            and env["use_asan"]
+            and env["use_ubsan"]
+            and methods.using_gcc(env)
+            and env_brotli_enc.get("OPTIMIZELEVEL") == "-O0"
+        ):
+            env_brotli_enc["OPTIMIZELEVEL"] = "-Os"
         env_brotli_enc.Append(CPPDEFINES=["BROTLI_ENCODER_CLEANUP_ON_OOM"])
         env_brotli_enc.add_source_files(thirdparty_obj, thirdparty_brotli_dir + "enc/*.c")
 
