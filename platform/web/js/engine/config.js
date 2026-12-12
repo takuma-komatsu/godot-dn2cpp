@@ -332,8 +332,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 					return `${loadPath}.audio.position.worklet.js`;
 				} else if (path.endsWith('.js')) {
 					return `${loadPath}.js`;
-				} else if (path in gdext) {
-					return path;
+				} else if (gdext.includes(path)) {
+					return me.getFileUrl(path);
 				} else if (path.endsWith('.side.wasm')) {
 					return me.getFileUrl(`${loadPath}.side.wasm`);
 				} else if (path.endsWith('.wasm')) {
