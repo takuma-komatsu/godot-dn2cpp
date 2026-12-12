@@ -8,7 +8,7 @@
 
 ## This fork: dn2cpp export backend
 
-This is a fork of Godot 4.7.2-stable that adds the **dn2cpp** export backend: a
+This is a fork of Godot 4.8-stable that adds the **dn2cpp** export backend: a
 C# game is transpiled from .NET IL to native C++ and linked into the exported
 binary, so the shipped game needs no .NET runtime.
 
@@ -19,9 +19,10 @@ It changes the editor-side export path and the Web platform only:
 `WEB_ENABLED` guard in `modules/mono/mono_gd/gd_mono.cpp`. The mono module's
 interop ABI (`unmanaged_callbacks[]`, `ManagedCallbacks.cs`, and
 `NativeFuncs.cs`) is untouched, so this engine stays a drop-in host for stock
-GodotSharp assemblies.
+GodotSharp assemblies built for 4.8. Pair the editor with 4.8 export
+templates; 4.7.2 assemblies and templates use a different interop ABI.
 
-Upstream base commit: `ed1daf0bf001b61586d9930840f2f1394092c079` (4.7.2-stable).
+Upstream base commit: `6b1d9928daae3867beddb1110a99468b4b09cf34` (4.8-stable).
 Prebuilt binaries (macOS and Windows editors, macOS and Web export templates)
 are on the [Releases](../../releases) page. The transpiler itself lives in
 [takuma-komatsu/dn2cpp](https://github.com/takuma-komatsu/dn2cpp).
@@ -36,7 +37,7 @@ field for inputs and preservation rules. See the
 [export settings design](https://github.com/takuma-komatsu/dn2cpp/blob/main/docs/EDITOR-EXPORT-DESIGN.md#3-export-ux-in-the-fork)
 for the option contract and toolchain requirements.
 
-Android dn2cpp exports use the same Android NDK as the stock 4.7.2 templates:
+Android dn2cpp exports use the same Android NDK as the stock 4.8 templates:
 `29.0.14206865`. Install that side-by-side version in the Android SDK selected in
 Editor Settings. An explicit `ANDROID_NDK_ROOT` or `ANDROID_NDK_HOME` must
 point to the same revision; other installed NDKs are not selected automatically.
@@ -159,7 +160,7 @@ The [class reference](https://docs.godotengine.org/en/latest/classes/)
 is also accessible from the Godot editor.
 
 We also maintain official demos in their own [GitHub repository](https://github.com/godotengine/godot-demo-projects)
-as well as a list of [awesome Godot community resources](https://github.com/godotengine/awesome-godot).
+as well as the [Asset Store](https://store.godotengine.org/).
 
 There are also a number of other
 [learning resources](https://docs.godotengine.org/en/latest/community/tutorials.html)
