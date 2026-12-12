@@ -579,6 +579,9 @@ namespace GodotTools.Export
                 });
             }
 
+            dn2CppExporter?.ConfigureNativeProgress(targets.Sum(config => config.Archs.Count),
+                targets.Where(config => config.Archs.Count != 0).Select(config => config.BuildConfig).Distinct().Count());
+
             List<string> outputPaths = new();
 
             // The publish output every slot of a dn2cpp export shares, once one has
