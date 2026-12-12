@@ -162,6 +162,9 @@ namespace GodotTools.Export
         /// two thirds of the one step whose cost scales with the game.
         /// </remarks>
         private readonly HashSet<string> _transpiled = new HashSet<string>();
+        private EditorProgress? _nativeProgress;
+        private int _nativeProgressTotalSteps;
+        private int _nextNativeProgressStep;
 
         /// <summary>
         /// File names of the wasm side modules this export staged — the drop-in and
@@ -665,6 +668,7 @@ namespace GodotTools.Export
 
             if (_transpiled.Add(buildConfig))
             {
+                ShowNativeProgress("Transpiling C# to C++");
                 Transpile(publishOutputDir, assemblyName, ilDir, genDir, ilPrestripping, optimizationOptions,
                     extraTranspileArgs, extraILDietArgs);
             }
@@ -673,6 +677,9 @@ namespace GodotTools.Export
                 GD.Print($"dn2cpp: reusing the C++ transpiled for {buildConfig} ({genDir})");
                 LogLine($"reusing the C++ transpiled for {buildConfig}: {genDir}");
             }
+
+            string progressTarget = targetsWeb ? "Web wasm32" : runtimeIdentifier;
+            ShowNativeProgress($"Configuring the C++ build ({progressTarget})");
 
             // The build directory persists across exports so the runtime and the
             // vendored third-party sources are compiled once; only the regenerated
@@ -813,6 +820,7 @@ namespace GodotTools.Export
                 RunTool(_cmakeExe, configureArgs, "configuring the native build");
             }
 
+            ShowNativeProgress($"Compiling and linking ({progressTarget})");
             RunTool(_cmakeExe, new List<string> { "--build", buildDir }, "compiling the drop-in library");
             if (_declangPath is not null)
                 VerifyDeClangResults(buildDir, genDir);
@@ -822,8 +830,43 @@ namespace GodotTools.Export
             File.WriteAllText(Path.Combine(buildDir, NativeCompilerHashFileName),
                 compilerHash + "\n");
 
-            return StageBuiltLibrary(buildDir, stageDir, targetName, assemblyName,
+            ShowNativeProgress($"Staging the native library ({progressTarget})");
+            string staged = StageBuiltLibrary(buildDir, stageDir, targetName, assemblyName,
                 targetsWindows, targetsLinux, targetsAndroid, targetsWeb);
+            if (_nativeProgress is not null && _nextNativeProgressStep == _nativeProgressTotalSteps)
+            {
+                _nativeProgress.Step("Native libraries ready", _nativeProgressTotalSteps);
+                EndNativeProgress();
+            }
+            return staged;
+        }
+
+        public void ConfigureNativeProgress(int nativeTargetCount, int transpileCount)
+        {
+            // CLI exports use the progress API to print to stdout, even when a window can draw.
+            if (!DisplayServer.WindowCanDraw() || Godot.OS.GetCmdlineArgs().Any(static arg =>
+                arg is "--export-release" or "--export-debug" or "--export-pack" or "--export-patch"))
+                return;
+
+            // A transpile per publish configuration, then configure, compile/link and stage per target.
+            _nativeProgressTotalSteps = transpileCount + 3 * nativeTargetCount;
+        }
+
+        private void ShowNativeProgress(string phase)
+        {
+            if (_nativeProgressTotalSteps == 0)
+                return;
+
+            // The preceding phases have finished. Draw the next label before starting
+            // its blocking work, without estimating how far along that work is.
+            _nativeProgress ??= new EditorProgress("dn2cpp_native_export", "Preparing dn2cpp libraries...", _nativeProgressTotalSteps);
+            _nativeProgress.Step(phase, _nextNativeProgressStep++);
+        }
+
+        private void EndNativeProgress()
+        {
+            _nativeProgress?.Dispose();
+            _nativeProgress = null;
         }
 
         /// <summary>
@@ -2819,6 +2862,7 @@ namespace GodotTools.Export
 
         public void Dispose()
         {
+            EndNativeProgress();
             _log.Dispose();
         }
     }
