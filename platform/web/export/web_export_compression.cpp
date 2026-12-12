@@ -835,7 +835,7 @@ Error EditorExportPlatformWeb::ExportOutput::write_record(bool p_pack_only) {
 	return OK;
 }
 
-Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format, bool p_pack_only, bool p_keep_wasm) {
+Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format, bool p_pack_only, bool p_keep_originals) {
 	if (!staged_pck.is_empty()) {
 		// Remember the final bytes after export-end hooks, outside the deployment folder.
 		const String hash = FileAccess::get_sha256(path);
@@ -866,12 +866,13 @@ Error EditorExportPlatformWeb::ExportOutput::publish(CompressionFormat p_format,
 			Error err;
 			Ref<FileAccess> src = FileAccess::open(source_path(name), FileAccess::READ, &err);
 			const String temp = stage(name + suffix);
-			if (err == OK && !p_keep_wasm && asset.key != pack_key) {
+			if (err == OK && !p_keep_originals) {
 				// Only omit files written by this export. Later hooks or generated files can
 				// replace a template member, so check the final bytes, not the extension.
+				// This export always saves the pack at its own name.
 				err = check_path(name);
 				uint8_t magic[4];
-				if (err == OK && src->get_buffer(magic, sizeof(magic)) == sizeof(magic) && memcmp(magic, "\0asm", sizeof(magic)) == 0) {
+				if (err == OK && (asset.key == pack_key || (src->get_buffer(magic, sizeof(magic)) == sizeof(magic) && memcmp(magic, "\0asm", sizeof(magic)) == 0))) {
 					omit_originals.push_back(name);
 				}
 				src->seek(0);

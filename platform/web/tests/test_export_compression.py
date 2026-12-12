@@ -2,6 +2,7 @@
 
 import argparse
 import gzip
+import json
 import subprocess
 import tempfile
 import zipfile
@@ -80,7 +81,10 @@ func _test_pack(platform: EditorExportPlatform) -> void:
 
     def run(*args: str, success: bool = True) -> str:
         result = subprocess.run(
-            [editor, "--headless", "--path", project, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60
+            [editor, "--headless", "--path", project, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=60,
         )
         log = result.stdout.decode(errors="replace")
         assert (result.returncode == 0) == success, log
@@ -93,7 +97,7 @@ func _test_pack(platform: EditorExportPlatform) -> void:
             f'custom_template/release="{archive.as_posix()}"\nvariant/compression_format={fmt}\n'
         )
         if keep:
-            preset += "variant/keep_uncompressed_wasm=true\n"
+            preset += "variant/keep_uncompressed_files=true\n"
         (project / "export_presets.cfg").write_text(preset)
 
     def export(fmt: int, keep: bool = False, archive: Path = template, success: bool = True) -> str:
@@ -145,7 +149,20 @@ func _test_pack(platform: EditorExportPlatform) -> void:
                 assert encoded.exists() == (number == fmt), encoded
                 if number == fmt == 1:
                     assert gzip.decompress(encoded.read_bytes()) == wasm
-        assert (output / "game.pck").read_bytes().startswith(b"GDPC")
+        pack = output / "game.pck"
+        assert pack.exists() == (not fmt or keep), pack
+        if pack.exists():
+            assert pack.read_bytes().startswith(b"GDPC")
+        for number, suffix in ((1, ".gz"), (2, ".br")):
+            encoded = output / ("game.pck" + suffix)
+            assert encoded.exists() == (number == fmt), encoded
+            if number == fmt == 1:
+                assert gzip.decompress(encoded.read_bytes()).startswith(b"GDPC")
+        # The page requests files by their encoded names only when the originals are omitted.
+        html = (output / "game.html").read_text()
+        config = json.loads(html[html.index("<body>") + 6 : html.index("</body>")])
+        urls = {name: name + (".gz" if fmt == 1 else ".br") for name in ("game.pck", "game.wasm", "game.side.wasm")}
+        assert config.get("compressedUrls") == (urls if fmt and not keep else None), config
         assert (output / "game.png").read_bytes().startswith(b"\x89PNG")
         assert (output / "not-wasm.wasm").read_bytes() == b"not a module"
         assert (output / "unrelated.wasm").read_bytes() == wasm
@@ -157,6 +174,10 @@ func _test_pack(platform: EditorExportPlatform) -> void:
     check_module_conflicts(1)
     streams = {name: (output / (name + ".gz")).read_bytes() for name in names}
     run("--export-pack", "Web", str(output / "game.pck"))
+    verify(1, False)
+    # The page requests game.pck.gz, so a pack in another format would leave it stale.
+    set_preset(0)
+    assert "game.pck.gz" in run("--export-pack", "Web", str(output / "game.pck"), success=False)
     verify(1, False)
     export(1, archive=corrupt, success=False)  # Fail before any of the raw Wasm is created.
     for name, previous in streams.items():

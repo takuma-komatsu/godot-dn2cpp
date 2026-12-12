@@ -119,7 +119,7 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 		String staged_pck;
 		Dictionary generated;
 		Dictionary supplied;
-		HashSet<String> sole_encodings; // Owned streams with intentionally omitted Wasm originals.
+		HashSet<String> sole_encodings; // Owned streams with intentionally omitted originals.
 		HashMap<String, String> recorded_names; // Preserve the spelling of owned directory entries.
 		HashMap<String, String> assets; // Filesystem key to original relative filename.
 		struct StagedFile {
@@ -155,20 +155,20 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 		String source_path(const String &p_name) const;
 		Error install_raw_modules();
 		Error write_record(bool p_pack_only);
-		Error publish(CompressionFormat p_format, bool p_pack_only, bool p_keep_wasm = true);
+		Error publish(CompressionFormat p_format, bool p_pack_only, bool p_keep_originals);
 		Error fail(const String &p_message, Error p_error) const;
 	};
 
 	struct TemplateArchive;
 	Error _process_template(const TemplateArchive &p_template, bool pwa, ExportOutput &r_output, Vector<String> *r_names = nullptr);
 	void _replace_strings(const HashMap<String, String> &p_replaces, Vector<uint8_t> &r_template);
-	void _fix_html(Vector<uint8_t> &p_html, const Ref<EditorExportPreset> &p_preset, const String &p_name, bool p_debug, BitField<EditorExportPlatform::DebugFlags> p_flags, const Vector<SharedObject> p_shared_objects, const Dictionary &p_file_sizes);
+	void _fix_html(Vector<uint8_t> &p_html, const Ref<EditorExportPreset> &p_preset, const String &p_name, bool p_debug, BitField<EditorExportPlatform::DebugFlags> p_flags, const Vector<SharedObject> p_shared_objects, const Dictionary &p_file_sizes, const Dictionary &p_compressed_urls);
 	Error _add_manifest_icon(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_icon, int p_size, Array &r_arr);
-	Error _build_pwa(const Ref<EditorExportPreset> &p_preset, const String p_path, const Vector<SharedObject> &p_shared_objects);
+	Error _build_pwa(const Ref<EditorExportPreset> &p_preset, const String p_path, const Vector<SharedObject> &p_shared_objects, const Dictionary &p_compressed_urls);
 	Error _write_or_error(const uint8_t *p_content, int p_len, String p_path);
 
 	Error _export_web_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, bool p_notify, HashSet<String> *r_wasm_files = nullptr);
-	Error _export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, const Vector<String> &p_output_names, ExportOutput &r_output);
+	Error _export_project_files(const Ref<EditorExportPreset> &p_preset, bool p_debug, BitField<DebugFlags> p_flags, const TemplateArchive &p_template, const Vector<String> &p_output_names, const String &p_encoded_suffix, ExportOutput &r_output);
 	Error _get_compression_format(const Ref<EditorExportPreset> &p_preset, CompressionFormat &r_format);
 	Error _export_web_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<DebugFlags> p_flags, const Vector<String> *p_patches);
 

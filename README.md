@@ -45,16 +45,19 @@ point to the same revision; other installed NDKs are not selected automatically.
 
 In a Web preset, **Variant → Compression Format** defaults to **Disabled**.
 **Gzip** or **Brotli** adds a `.gz` or `.br` copy of the project pack, engine
-WebAssembly and exported WebAssembly side modules. Budget disk space for both
-representations. Deploy them together and remove obsolete sidecars when updating
-a hosted export. The page requests the original URLs, so a plain static server
-or the editor preview can serve the originals. Disabled also copies any
-compressed files supplied by a custom template. Brotli export requires an
-editor built with the bundled Brotli encoder.
+WebAssembly and exported WebAssembly side modules. By default, a project export
+omits the uncompressed pack and WebAssembly and the page requests the `.gz` or
+`.br` files directly. **Variant → Keep Uncompressed Files** keeps both
+representations, and the page then requests the original URLs. Budget disk
+space accordingly. Deploy the files together and remove obsolete sidecars when
+updating a hosted export. Disabled also copies any compressed files supplied by
+a custom template. Brotli export requires an editor built with the bundled
+Brotli encoder.
 
 Use separate, non-overlapping output folders for compressed projects and pages.
 Keep each export on one filesystem so the editor can publish completed files
-by rename. A pack-only export or PCK patch can update the matching pack there.
+by rename. A pack-only export or PCK patch can update the matching pack there,
+using the same compression format when the page requests a compressed pack.
 Keep `.godot-web-compression` in the local folder. It identifies the project
 and target and records the hashes of generated and template-supplied files.
 If an existing sidecar has unknown ownership or has been replaced, move it
@@ -68,8 +71,8 @@ folder. A packaged sidecar with a corresponding original must decode to its
 final exported bytes. Checking a packaged Brotli pair requires Brotli support
 in the editor.
 
-For example, this Caddyfile serves an export from `/srv/game`. Set the Wasm
-matcher to include any side modules with other extensions. Here the C# assembly
+For example, this Caddyfile serves an export from `/srv/game`. Set the matchers
+to include any side modules with other extensions. Here the C# assembly
 is named `Game.so`.
 
 ```caddyfile
@@ -77,17 +80,23 @@ game.example.com {
     root * /srv/game
     @wasm path *.wasm /Game.so
     header @wasm Content-Type application/wasm
+    @gzip path *.wasm.gz *.pck.gz /Game.so.gz
+    header @gzip Content-Encoding gzip
+    @brotli path *.wasm.br *.pck.br /Game.so.br
+    header @brotli Content-Encoding br
     file_server {
         precompressed br gzip
     }
 }
 ```
 
-The server selects a sidecar using `Accept-Encoding` and sends
-`Content-Encoding: br` or `Content-Encoding: gzip` with the original media type.
-Keep `Vary: Accept-Encoding` on both encoded and identity responses so caches
-can distinguish them. Configure proxies and CDNs to pass through already
-encoded responses without compressing them again. [Caddy file server reference](https://caddyserver.com/docs/caddyfile/directives/file_server)
+The browser decodes a directly requested `.gz` or `.br` file only when the
+server sends `Content-Encoding: gzip` or `Content-Encoding: br` for it; its
+media type does not matter. For an original URL, the server selects a sidecar
+using `Accept-Encoding` and sends the matching `Content-Encoding` with the
+original media type. Keep `Vary: Accept-Encoding` on both encoded and identity
+responses so caches can distinguish them. Configure proxies and CDNs to pass
+through already encoded responses without compressing them again. [Caddy file server reference](https://caddyserver.com/docs/caddyfile/directives/file_server)
 
 This fork is not intended as a pull request to upstream Godot. Everything below
 is the stock Godot README, unchanged.

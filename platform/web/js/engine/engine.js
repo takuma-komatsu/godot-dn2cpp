@@ -15,6 +15,15 @@ const Engine = (function () {
 	let loadPath = '';
 	let initPromise = null;
 
+	function load(basePath, url, size) {
+		if (loadPromise == null) {
+			loadPath = basePath;
+			loadPromise = preloader.loadPromise(url, size, true);
+			requestAnimationFrame(preloader.animateProgress);
+		}
+		return loadPromise;
+	}
+
 	/**
 	 * @classdesc The ``Engine`` class provides methods for loading and starting exported projects on the Web. For default export
 	 * settings, this is already part of the exported HTML page. To understand practical use of the ``Engine`` class,
@@ -41,12 +50,7 @@ const Engine = (function () {
 	 * @function Engine.load
 	 */
 	Engine.load = function (basePath, size) {
-		if (loadPromise == null) {
-			loadPath = basePath;
-			loadPromise = preloader.loadPromise(`${loadPath}.wasm`, size, true);
-			requestAnimationFrame(preloader.animateProgress);
-		}
-		return loadPromise;
+		return load(basePath, `${basePath}.wasm`, size);
 	};
 
 	/**
@@ -83,7 +87,8 @@ const Engine = (function () {
 						initPromise = Promise.reject(new Error('A base path must be provided when calling `init` and the engine is not loaded.'));
 						return initPromise;
 					}
-					Engine.load(basePath, this.config.fileSizes[`${basePath}.wasm`]);
+					const wasm = `${basePath}.wasm`;
+					load(basePath, this.config.getFileUrl(wasm), this.config.fileSizes[wasm]);
 				}
 				const me = this;
 				function doInit(promise) {
@@ -203,7 +208,7 @@ const Engine = (function () {
 				const me = this;
 				return Promise.all([
 					this.init(exe),
-					this.preloadFile(pack, pack),
+					preloader.preload(this.config.getFileUrl(pack), pack, this.config.fileSizes[pack]),
 				]).then(function () {
 					return me.start.apply(me);
 				});
