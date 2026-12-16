@@ -8,6 +8,8 @@ env:
   SCONS_FLAGS: >-
     dev_mode=yes
     module_text_server_fb_enabled=yes
+    vulkan=yes
+    vulkan_sdk_path="$GODOT_MOLTENVK"
 
 jobs:
   build-macos:
@@ -68,28 +70,20 @@ jobs:
           fi
 
       - name: Setup Vulkan SDK
-        id: vulkan-sdk
-        run: |
-          if sh misc/scripts/install_vulkan_sdk_macos.sh; then
-            echo "VULKAN_ENABLED=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::macOS: Vulkan SDK installation failed, building without Vulkan support."
-            echo "VULKAN_ENABLED=no" >> "$GITHUB_OUTPUT"
-          fi
-        continue-on-error: true
+        run: sh misc/scripts/install_vulkan_sdk_macos.sh
 
       - name: Compilation (x86_64)
         uses: ./.github/actions/godot-build
         with:
           # Silence warning about Metal not being supported in x86_64 builds using `metal=no`.
-          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} arch=x86_64 vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }} metal=no
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} arch=x86_64 accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }} metal=no
           platform: macos
           target: ${{ matrix.target }}
 
       - name: Compilation (arm64)
         uses: ./.github/actions/godot-build
         with:
-          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} arch=arm64 vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }}
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} arch=arm64 accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }}
           platform: macos
           target: ${{ matrix.target }}
 

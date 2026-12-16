@@ -119,7 +119,7 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
     double min_cost = 1e99;
     double block_switch_cost = block_switch_bitcost;
     static const size_t prologue_length = 2000;
-    static const double multiplier = 0.07 / 2000;
+    static const double multiplier = 0x1.2599ed7c6fbd3p-15;  /* 0.07 / 2000 */
     size_t k;
     for (k = 0; k < num_histograms; ++k) {
       /* We are coding the symbol with entropy code k. */
