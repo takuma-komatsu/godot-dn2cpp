@@ -106,6 +106,12 @@ Files extracted from upstream source:
 - `c/enc/*.c` and `c/enc/*.h` for Web export compression in the editor
 - `LICENSE`
 
+Patches:
+
+- `0001-msvc-strict-fp.patch`: spell three encoder constants as exact binary64
+  literals because MSVC C rejects floating-point division in static initializers
+  under `/fp:strict` (C2099).
+
 
 ## certs
 

@@ -1,0 +1,27 @@
+diff --git a/thirdparty/brotli/enc/block_splitter_inc.h b/thirdparty/brotli/enc/block_splitter_inc.h
+index 5e34cb9c9947..af01c6c86d56 100644
+--- a/thirdparty/brotli/enc/block_splitter_inc.h
++++ b/thirdparty/brotli/enc/block_splitter_inc.h
+@@ -121,3 +121,3 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
+     static const size_t prologue_length = 2000;
+-    static const double multiplier = 0.07 / 2000;
++    static const double multiplier = 0x1.2599ed7c6fbd3p-15;  /* 0.07 / 2000 */
+     size_t k;
+diff --git a/thirdparty/brotli/enc/encode.c b/thirdparty/brotli/enc/encode.c
+index ba21aa2ecff4..91be77c47803 100644
+--- a/thirdparty/brotli/enc/encode.c
++++ b/thirdparty/brotli/enc/encode.c
+@@ -451,3 +451,3 @@ static BROTLI_BOOL ShouldCompress(
+       static const uint32_t kSampleRate = 13;
+-      static const double kInvSampleRate = 1.0 / 13.0;
++      static const double kInvSampleRate = 0x1.3b13b13b13b14p-4;  /* 1.0 / 13.0 */
+       static const double kMinEntropy = 7.92;
+diff --git a/thirdparty/brotli/enc/literal_cost.c b/thirdparty/brotli/enc/literal_cost.c
+index c4e207d09b69..363dd9bb6b33 100644
+--- a/thirdparty/brotli/enc/literal_cost.c
++++ b/thirdparty/brotli/enc/literal_cost.c
+@@ -105,3 +105,3 @@ static void EstimateBitCostsForLiteralsUTF8(size_t pos, size_t len, size_t mask,
+       static const size_t prologue_length = 2000;
+-      static const double multiplier = 0.35 / 2000;
++      static const double multiplier = 0x1.6f0068db8bac7p-13;  /* 0.35 / 2000 */
+       double lit_cost;

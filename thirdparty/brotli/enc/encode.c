@@ -449,7 +449,7 @@ static BROTLI_BOOL ShouldCompress(
     if ((double)num_literals > 0.99 * (double)bytes) {
       uint32_t literal_histo[256] = { 0 };
       static const uint32_t kSampleRate = 13;
-      static const double kInvSampleRate = 1.0 / 13.0;
+      static const double kInvSampleRate = 0x1.3b13b13b13b14p-4;  /* 1.0 / 13.0 */
       static const double kMinEntropy = 7.92;
       const double bit_cost_threshold =
           (double)bytes * kMinEntropy * kInvSampleRate;
