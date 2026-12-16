@@ -103,7 +103,7 @@ static void EstimateBitCostsForLiteralsUTF8(size_t pos, size_t len, size_t mask,
       size_t masked_pos = (pos + i) & mask;
       size_t histo = histogram[256 * utf8_pos + data[masked_pos]];
       static const size_t prologue_length = 2000;
-      static const double multiplier = 0.35 / 2000;
+      static const double multiplier = 0x1.6f0068db8bac7p-13;  /* 0.35 / 2000 */
       double lit_cost;
       if (histo == 0) {
         histo = 1;
