@@ -146,7 +146,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		/**
 		 * @ignore
 		 * @export
-		 * @type {Object<string, string>}
+		 * @type {!Object<string, string>}
 		 */
 		compressedUrls: {},
 		/**
