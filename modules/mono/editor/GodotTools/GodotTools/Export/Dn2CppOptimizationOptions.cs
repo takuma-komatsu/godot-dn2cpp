@@ -12,6 +12,8 @@ namespace GodotTools.Export
         private readonly string _strippingLevel;
         private readonly string _wasmOptimizationLevel;
 
+        public bool RuntimeIL { get; }
+
         public Dn2CppOptimizationOptions(Func<string, bool?> getOption, long strippingLevel = 0,
             long wasmOptimizationLevel = 2, long reflectionTrimLevel = 0)
         {
@@ -19,6 +21,7 @@ namespace GodotTools.Export
             _trimGodotClasses = getOption("trim_godot_classes") ?? true;
             _sharedGenerics = getOption("shared_generics") ?? true;
             _compressMetadata = getOption("compress_metadata") ?? true;
+            RuntimeIL = getOption("runtime_il") ?? false;
             _strippingLevel = strippingLevel switch
             {
                 0 => "high",
@@ -58,12 +61,23 @@ namespace GodotTools.Export
                 arguments.Add("--no-shared-generics");
             if (!_compressMetadata)
                 arguments.Add("--no-metadata-compression");
+            if (RuntimeIL)
+                arguments.Add("--runtime-il");
         }
 
-        public void AppendExtraArguments(List<string> arguments, string[] extraArguments)
+        public void AppendExtraArguments(List<string> arguments, string[] extraArguments, ref bool runtimeIL)
         {
             for (int i = 0; i < extraArguments.Length; i++)
             {
+                if (extraArguments[i] == "--ildiet-arg" && i + 1 < extraArguments.Length)
+                {
+                    arguments.Add(extraArguments[i]);
+                    arguments.Add(extraArguments[++i]);
+                    continue;
+                }
+                if (extraArguments[i] == "--runtime-il" && runtimeIL)
+                    continue;
+                runtimeIL |= extraArguments[i] is "--runtime-il" or "--retain-il";
                 if (extraArguments[i] != "--stripping-level")
                 {
                     arguments.Add(extraArguments[i]);

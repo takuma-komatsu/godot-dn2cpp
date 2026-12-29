@@ -80,6 +80,8 @@ namespace GodotTools.Utils
         /// </summary>
         public string RuntimeShim => Path.Combine(RootDir, "bin", "Dn2Cpp.Runtime.dll");
 
+        public string RuntimeILConverter => Path.Combine(RootDir, "bin", "Dn2Cpp.Transpiler.dll");
+
         /// <summary>
         /// The pinned <c>System.Private.CoreLib.dll</c>. The transpiler's
         /// <c>--auto-ref</c> resolves the rest of the game's framework references

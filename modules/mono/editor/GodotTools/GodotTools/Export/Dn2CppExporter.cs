@@ -910,6 +910,9 @@ namespace GodotTools.Export
             };
             foreach (string dependency in FindManagedDependencies(publishOutputDir, assemblyName))
             {
+                // A C# reference to HotUpdate may publish a second copy of the bundled shim.
+                if (string.Equals(Path.GetFileName(dependency), Path.GetFileName(_toolchain.RuntimeShim), StringComparison.OrdinalIgnoreCase))
+                    continue;
                 transpileArgs.Add("-r");
                 transpileArgs.Add(dependency);
             }
@@ -941,16 +944,25 @@ namespace GodotTools.Export
                 transpileArgs.Add("--no-ildiet");
             }
             // Project defaults precede preset arguments; each array entry is one argv token.
+            bool runtimeIL = optimizationOptions.RuntimeIL;
             if (ProjectSettings.HasSetting(ExtraTranspileArgsSetting))
             {
                 string[] extraArgs = ProjectSettings.GetSetting(ExtraTranspileArgsSetting).AsStringArray();
                 if (extraArgs.Length > 0)
                 {
                     GD.Print($"dn2cpp: extra transpile args (project setting): {string.Join(' ', extraArgs)}");
-                    optimizationOptions.AppendExtraArguments(transpileArgs, extraArgs);
+                    optimizationOptions.AppendExtraArguments(transpileArgs, extraArgs, ref runtimeIL);
                 }
             }
-            optimizationOptions.AppendExtraArguments(transpileArgs, extraTranspileArgs);
+            optimizationOptions.AppendExtraArguments(transpileArgs, extraTranspileArgs, ref runtimeIL);
+            if (runtimeIL && !File.Exists(_toolchain.RuntimeILConverter)
+                && !transpileArgs.Where((arg, i) => i > 0 && transpileArgs[i - 1] == "-r")
+                    .Any(arg => string.Equals(Path.GetFileName(arg), "Dn2Cpp.Transpiler.dll", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException(
+                    $"dn2cpp: Runtime IL requires '{_toolchain.RuntimeILConverter}'. " +
+                    "Install a matching dn2cpp toolchain or supply the matching Dn2Cpp.Transpiler.dll with -r.");
+            }
             foreach (string argument in extraILDietArgs)
             {
                 transpileArgs.Add("--ildiet-arg");
