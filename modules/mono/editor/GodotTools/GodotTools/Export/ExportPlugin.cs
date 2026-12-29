@@ -167,7 +167,11 @@ namespace GodotTools.Export
                 { "default_value", 0 },
             });
 
-            foreach (string name in new[] { "il_prestripping", "trim_godot_classes", "shared_generics", "compress_metadata" })
+            foreach ((string name, bool enabled) in new[]
+            {
+                ("il_prestripping", true), ("trim_godot_classes", true), ("shared_generics", true),
+                ("compress_metadata", true), ("runtime_il", false),
+            })
             {
                 exportOptionList.Add(new Godot.Collections.Dictionary
                 {
@@ -177,7 +181,7 @@ namespace GodotTools.Export
                             { "type", (int)Variant.Type.Bool },
                         }
                     },
-                    { "default_value", true },
+                    { "default_value", enabled },
                 });
             }
 

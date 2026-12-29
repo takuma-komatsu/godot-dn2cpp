@@ -26,6 +26,13 @@ Prebuilt binaries (macOS and Windows editors, macOS and Web export templates)
 are on the [Releases](../../releases) page. The transpiler itself lives in
 [takuma-komatsu/dn2cpp](https://github.com/takuma-komatsu/dn2cpp).
 
+Enable **Runtime IL** in a dn2cpp preset to run trusted managed assemblies
+with `Dn2Cpp.Runtime.HotUpdate.RunIL`. Reference the bundled
+`GodotSharp/Dn2Cpp/bin/Dn2Cpp.Runtime.dll` from the game project. The checkbox
+defaults to off. Explicit `--runtime-il` or `--retain-il` arguments also
+enable the converter. Preserve imported members under the usual stripping
+and reflection settings. See the [Runtime IL contract](https://github.com/takuma-komatsu/dn2cpp/blob/main/docs/BPI-FORMAT.md#in-memory-conversion).
+
 With the dn2cpp export backend selected, **Extra Transpile Args** and
 **Extra ILDiet Args** accept additional CLI arguments per export preset. Enter
 one argument per array element, keeping a flag and its value separate; paths
